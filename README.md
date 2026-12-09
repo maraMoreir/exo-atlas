@@ -7,6 +7,9 @@ habitabilidade e comparação com a Terra e Júpiter.
 Stack: **.NET 11 / C# 15**, ASP.NET Core Minimal APIs, EF Core 11 (SQLite por padrão, PostgreSQL por configuração),
 HybridCache, Serilog (JSON estruturado), Microsoft.Extensions.Http.Resilience (Polly), xUnit.
 
+Frontend: **React 19 + Vite + TypeScript** em `web/`, com um buraco negro simulado em WebGL na abertura,
+catálogo com filtros, ficha do planeta e comparação com gráficos (veja [Frontend](#frontend)).
+
 ## Estrutura
 
 ```
@@ -17,6 +20,7 @@ src/
                            consultas com filtros/ordenação dinâmica, cache
   ExoAtlas.Api             Minimal APIs (/api/v1/exoplanets…)
   ExoAtlas.Worker          Job de importação/enriquecimento (agendado ou execução única)
+web/                     Frontend React (catálogo, ficha do planeta, comparação)
 tests/ExoAtlas.Tests       50 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
 data/sample-exoplanets.csv Amostra com 13 planetas (valores APROXIMADOS, só para desenvolvimento/testes)
 ```
@@ -40,6 +44,52 @@ dotnet run --project src/ExoAtlas.Api
 
 Os dois processos compartilham `data/exoatlas.db` (SQLite em modo WAL, leitura não bloqueia a escrita do worker).
 Para PostgreSQL: `Database:Provider=Postgres` e `ConnectionStrings:ExoAtlas=Host=…;Database=exoatlas;…`.
+
+## Frontend
+
+Fica em `web/`. Pré-requisito: **Node.js 22.22 ou mais novo** (exigência do React Router 8).
+
+```bash
+# com a API rodando (por padrão em http://localhost:5080)
+cd web
+npm install
+npm run dev          # abre em http://localhost:5173
+```
+
+A API não tem CORS: em desenvolvimento o Vite repassa `/api/*` para ela, então navegador e API parecem a mesma origem.
+Se a API estiver em outra porta (por exemplo 5008, a do `launchSettings.json`), aponte o proxy para ela:
+
+```bash
+EXOATLAS_API_URL=http://localhost:5008 npm run dev          # bash
+$env:EXOATLAS_API_URL="http://localhost:5008"; npm run dev  # PowerShell
+```
+
+`npm run build` faz a checagem de tipos e gera `web/dist/` (arquivos estáticos). Em produção, sirva `dist/` e a API
+atrás do mesmo domínio (reverse proxy com `/api` apontando para a API), ou defina `VITE_API_BASE` no build com a URL
+da API e libere CORS nela.
+
+### Telas
+
+![Abertura com o buraco negro](docs/screenshots/home.jpg)
+
+| Catálogo | Ficha do planeta | Comparação |
+|---|---|---|
+| ![Catálogo](docs/screenshots/catalog.jpg) | ![Ficha](docs/screenshots/planet.jpg) | ![Comparação](docs/screenshots/cmp.jpg) |
+
+| Rota | O que mostra |
+|---|---|
+| `/` | Abertura com buraco negro de Schwarzschild renderizado em tempo real (shader WebGL com curvatura da luz, disco de acreção com efeito Doppler e faixa galáctica), total de planetas, busca, atalhos e os 6 candidatos mais promissores |
+| `/catalogo` | Todos os filtros da API (habitabilidade, classe espectral, faixas de raio, massa, temperatura, período, distância, índice e ano, método de descoberta), busca, ordenação, tamanho de página, paginação e visualização em cartões ou tabela. O estado fica na URL, então dá para compartilhar uma busca |
+| `/planeta/:id` | Medições (com selo de "estimado" nos campos derivados), índice de habitabilidade com os três componentes e campos ausentes, diagrama do sistema com zona habitável e órbita da Terra, tamanho ao lado da Terra e de Júpiter, estrela hospedeira com a cor real da temperatura e galeria de imagens da NASA |
+| `/comparar?ids=…` | 2 a 4 planetas, com Terra e Júpiter opcionais: radar da matriz normalizada, tamanhos em escala e barras por métrica com valor bruto e razão com a Terra |
+
+Cada planeta é desenhado de forma procedural a partir dos próprios dados (cor pela temperatura de equilíbrio, faixas
+para gigantes, tamanho pelo raio), já que nenhum exoplaneta tem foto real. A seleção para comparar fica numa barra
+flutuante e é guardada no navegador. A animação respeita `prefers-reduced-motion`, pausa fora da tela e reduz a
+resolução sozinha em GPUs lentas; sem WebGL, aparece uma versão estática.
+
+Estrutura: `src/api` (cliente e tipos espelhando os DTOs), `src/pages` (uma por rota), `src/components`
+(BlackHole, Planet, FilterPanel, RadarChart, OrbitDiagram…), `src/lib` (formatação, filtros, aparência dos planetas, seleção) e `src/styles/app.css`.
 
 ## Endpoints
 
