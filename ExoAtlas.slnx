@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ExoAtlas.Domain/ExoAtlas.Domain.csproj" />
+    <Project Path="src/ExoAtlas.Infrastructure/ExoAtlas.Infrastructure.csproj" />
+    <Project Path="src/ExoAtlas.Api/ExoAtlas.Api.csproj" />
+    <Project Path="src/ExoAtlas.Worker/ExoAtlas.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ExoAtlas.Tests/ExoAtlas.Tests.csproj" />
+  </Folder>
+</Solution>

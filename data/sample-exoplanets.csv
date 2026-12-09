@@ -1,0 +1,17 @@
+# ExoAtlas sample fixture: a handful of well-known planets with APPROXIMATE values, for local development and tests only.
+# Same columns as the NASA Exoplanet Archive "pscomppars" TAP export. Run the worker against the real archive for real data.
+pl_name,hostname,discoverymethod,disc_year,disc_facility,pl_orbper,pl_orbsmax,pl_orbeccen,pl_rade,pl_radj,pl_bmasse,pl_bmassj,pl_eqt,pl_insol,st_spectype,st_teff,st_rad,st_mass,st_lum,st_met,sy_dist,ra,dec,sy_snum,sy_pnum,rowupdate
+TRAPPIST-1 e,TRAPPIST-1,Transit,2017,Spitzer Space Telescope,6.101,0.02925,0.005,0.92,,0.69,,250,0.66,M8 V,2566,0.119,0.0898,-3.26,0.04,12.43,346.62,-5.04,1,7,2023-05-10
+TRAPPIST-1 b,TRAPPIST-1,Transit,2016,TRAPPIST,1.511,0.01154,,1.116,,1.374,,400,4.15,M8 V,2566,0.119,0.0898,-3.26,0.04,12.43,346.62,-5.04,1,7,2023-05-10
+Proxima Cen b,Proxima Cen,Radial Velocity,2016,European Southern Observatory,11.186,0.04856,0.02,,,1.07,,234,0.65,M5.5 V,2900,0.141,0.12,-2.81,0.21,1.30,217.39,-62.68,3,2,2022-11-02
+Kepler-452 b,Kepler-452,Transit,2015,Kepler,384.84,1.046,,1.63,,,,265,1.11,G2 V,5757,1.11,1.04,0.08,0.21,551.7,295.24,44.28,1,1,2021-08-30
+Kepler-22 b,Kepler-22,Transit,2011,Kepler,289.86,0.812,,2.1,,,,262,1.1,G5 V,5596,0.98,0.97,-0.10,-0.29,195.0,289.22,47.88,1,1,2021-08-30
+Kepler-186 f,Kepler-186,Transit,2014,Kepler,129.94,0.432,,1.17,,,,188,0.29,M1 V,3755,0.52,0.54,-1.27,-0.26,177.6,298.65,43.95,1,5,2021-08-30
+K2-18 b,K2-18,Transit,2015,K2,32.94,0.1429,0.09,2.61,,8.63,,255,1.005,M2.5 V,3457,0.41,0.36,-1.58,0.12,38.0,172.56,7.59,1,2,2024-01-15
+TOI-700 d,TOI-700,Transit,2020,Transiting Exoplanet Survey Satellite (TESS),37.42,0.1633,,1.07,,,,269,0.86,M2 V,3480,0.42,0.42,-1.61,-0.07,31.1,97.10,-65.58,1,4,2024-03-01
+LHS 1140 b,LHS 1140,Transit,2017,MEarth Project,24.74,0.0946,,1.73,,5.6,,226,0.43,M4.5 V,3096,0.21,0.18,-2.36,-0.15,15.0,11.25,-15.27,1,2,2024-07-20
+51 Peg b,51 Peg,Radial Velocity,1995,Haute-Provence Observatory,4.2308,0.0527,0.01,,,,0.46,,,G2 IV,5768,1.15,1.09,0.12,0.20,15.47,344.37,20.77,1,1,2020-02-11
+HD 209458 b,HD 209458,Radial Velocity,1999,"W. M. Keck Observatory",3.5247,0.04707,,,1.39,,0.73,1459,,G0 V,6065,1.16,1.12,0.22,0.00,48.3,330.79,18.88,1,1,2020-02-11
+WASP-12 b,WASP-12,Transit,2008,SuperWASP-North,1.0914,0.0234,,,1.94,,1.47,2580,,F9 V,6300,1.60,1.40,0.57,0.30,427.0,97.64,29.67,3,1,2022-06-01
+PSR B1257+12 c,PSR B1257+12,Pulsar Timing,1992,Arecibo Observatory,66.54,0.36,,,,4.3,,,,,,,1.4,,,710.0,195.01,12.68,1,3,2019-06-01
+,Ghost Star,Transit,2020,Nowhere,1,0.1,,1,,,,300,1,G2 V,5700,1,1,0,0,10,0,0,1,1,2020-01-01
