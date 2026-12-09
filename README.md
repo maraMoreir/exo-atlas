@@ -47,7 +47,8 @@ Para PostgreSQL: `Database:Provider=Postgres` e `ConnectionStrings:ExoAtlas=Host
 
 ## Frontend
 
-Fica em `web/`. Pré-requisito: **Node.js 22.22 ou mais novo** (exigência do React Router 8).
+Fica em `web/`. Pré-requisito: **Node.js 22.12 ou mais novo** (exigência do Vite 8). O `npm install` pode avisar `EBADENGINE` para o
+React Router 8, que declara Node 22.22+ por causa da renderização no servidor; aqui ele roda só no navegador, então o aviso pode ser ignorado.
 
 ```bash
 # com a API rodando (por padrão em http://localhost:5080)
