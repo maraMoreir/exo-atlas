@@ -59,8 +59,8 @@ public sealed class ExoplanetImporter(ExoAtlasDbContext db, IOptions<ImportOptio
         var starNames = planets.Select(p => p.Star.Name).Distinct(StringComparer.Ordinal).ToList();
         var planetNames = planets.Select(p => p.Name).ToList();
 
-        var stars = await db.HostStars.Where(s => starNames.Contains(s.Name)).ToDictionaryAsync(s => s.Name, StringComparer.Ordinal, ct);
-        var existing = await db.Exoplanets.Where(p => planetNames.Contains(p.Name)).ToDictionaryAsync(p => p.Name, StringComparer.Ordinal, ct);
+        var stars = await db.HostStars.AsTracking().Where(s => starNames.Contains(s.Name)).ToDictionaryAsync(s => s.Name, StringComparer.Ordinal, ct);
+        var existing = await db.Exoplanets.AsTracking().Where(p => planetNames.Contains(p.Name)).ToDictionaryAsync(p => p.Name, StringComparer.Ordinal, ct);
 
         var now = clock.GetUtcNow();
         int inserted = 0, updated = 0;

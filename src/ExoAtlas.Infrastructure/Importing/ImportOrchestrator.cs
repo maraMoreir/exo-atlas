@@ -23,12 +23,10 @@ public sealed class ImportOrchestrator(
         var fromFile = !string.IsNullOrWhiteSpace(options.Value.SourceFile);
         var source = fromFile ? new CsvFileArchiveSource(options.Value.SourceFile!) : archive;
 
-        var lastGood = (await db.ImportRuns.AsNoTracking()
-                .Where(r => r.Status == ImportStatus.Succeeded || r.Status == ImportStatus.PartiallySucceeded)
-                .OrderByDescending(r => r.Id).Take(20).ToListAsync(ct))
-            .FirstOrDefault(r => r.SourceWatermark is not null);
-        var watermark = fromFile ? null : lastGood?.SourceWatermark;
-        var kind = fromFile ? ImportKind.File : watermark is null ? ImportKind.Full : ImportKind.Incremental;
+        // pscomppars has no row-update column: TAP runs are full refreshes (upsert). The watermark is still
+        // recorded when the source provides one (local CSV exports from tables that do have rowupdate).
+        DateTimeOffset? watermark = null;
+        var kind = fromFile ? ImportKind.File : ImportKind.Full;
 
         var run = new ImportRun { Kind = kind, Status = ImportStatus.Running, StartedAt = clock.GetUtcNow() };
         db.ImportRuns.Add(run);
@@ -54,7 +52,7 @@ public sealed class ImportOrchestrator(
             logger.LogError(ex, "Import run failed");
         }
 
-        var final = await db.ImportRuns.SingleAsync(r => r.Id == runId, CancellationToken.None);
+        var final = await db.ImportRuns.AsTracking().SingleAsync(r => r.Id == runId, CancellationToken.None);
         final.FinishedAt = clock.GetUtcNow();
         final.RowsRead = stats?.RowsRead ?? 0;
         final.RowsRejected = stats?.RowsRejected ?? 0;

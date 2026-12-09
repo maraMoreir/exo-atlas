@@ -17,7 +17,7 @@ src/
                            consultas com filtros/ordenação dinâmica, cache
   ExoAtlas.Api             Minimal APIs (/api/v1/exoplanets…)
   ExoAtlas.Worker          Job de importação/enriquecimento (agendado ou execução única)
-tests/ExoAtlas.Tests       50 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
+tests/ExoAtlas.Tests       53 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
 data/sample-exoplanets.csv Amostra com 13 planetas (valores APROXIMADOS, só para desenvolvimento/testes)
 ```
 
@@ -28,10 +28,10 @@ Pré-requisito: SDK do .NET 11.
 ```bash
 dotnet test
 
-# 1) Importar: dados reais do NASA Exoplanet Archive (completo na 1ª vez, incremental depois)
+# 1) Importar: dados reais do NASA Exoplanet Archive (~6,5 mil planetas, poucos segundos)
 dotnet run --project src/ExoAtlas.Worker -- --once
 #    ou a amostra local, sem rede:
-dotnet run --project src/ExoAtlas.Worker -- --once --Import:SourceFile=../../data/sample-exoplanets.csv
+dotnet run --project src/ExoAtlas.Worker -- --once --Import:SourceFile=data/sample-exoplanets.csv
 #    sem --once o worker fica rodando e reimporta a cada Import:Interval (padrão 24h)
 
 # 2) API
@@ -39,6 +39,7 @@ dotnet run --project src/ExoAtlas.Api
 ```
 
 Os dois processos compartilham `data/exoatlas.db` (SQLite em modo WAL, leitura não bloqueia a escrita do worker).
+Caminhos relativos do SQLite são resolvidos a partir da raiz do repositório (pasta do `ExoAtlas.slnx`), então tanto faz rodar da raiz ou da pasta do projeto.
 Para PostgreSQL: `Database:Provider=Postgres` e `ConnectionStrings:ExoAtlas=Host=…;Database=exoatlas;…`.
 
 ## Endpoints
@@ -83,7 +84,8 @@ Extras: `GET /health`, `GET /api/v1/import-runs/latest` (status da última impor
 - **Fonte**: TAP síncrono do Exoplanet Archive, tabela `pscomppars` (um registro por planeta). A resposta CSV é lida em
   **streaming** (`ResponseHeadersRead` + leitor CSV próprio, registro a registro); o mesmo leitor serve para arquivos locais grandes.
 - **Lotes**: upsert a cada `Import:BatchSize` linhas (padrão 500), com `ChangeTracker.Clear()` entre lotes → memória constante.
-- **Incremental**: cada `ImportRun` guarda o maior `rowupdate`; a próxima execução pede só `rowupdate > watermark`.
+- **Atualização**: a tabela `pscomppars` não tem coluna de data de atualização, então cada execução via TAP é uma carga completa com upsert
+  (atualiza o que existe, insere o novo; ~6,5 mil linhas em segundos). Para CSVs locais exportados de tabelas que têm `rowupdate`, o maior valor é registrado em `ImportRun.SourceWatermark`.
 - **Normalização**: tudo em R⊕, M⊕, dias, UA, K, S⊕, pc/ly e L☉ linear. Unidades de Júpiter são convertidas; valores
   impossíveis (≤ 0, NaN, excentricidade ≥ 1) viram `null`. Lacunas preenchidas por relações físicas (luminosidade por
   Stefan–Boltzmann, semi-eixo pela 3ª lei de Kepler, fluxo = L/a², temperatura de equilíbrio com albedo 0,3) são marcadas em `derivedFields`.
