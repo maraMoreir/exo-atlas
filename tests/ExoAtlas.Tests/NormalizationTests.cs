@@ -89,10 +89,12 @@ public class NormalizationTests
     }
 
     [Fact]
-    public void Incremental_query_filters_on_rowupdate()
+    public void Tap_query_is_a_full_refresh_without_rowupdate()
     {
+        // pscomppars has no rowupdate column (the archive answers ORA-00904 if it is requested).
         var q = NasaExoplanetArchiveClient.BuildQuery("pscomppars", new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero));
         Assert.StartsWith("select pl_name,hostname,", q);
-        Assert.Contains("from pscomppars where rowupdate > to_date('2025-01-02','yyyy-mm-dd')", q);
+        Assert.EndsWith("from pscomppars order by pl_name", q);
+        Assert.DoesNotContain("rowupdate", q);
     }
 }

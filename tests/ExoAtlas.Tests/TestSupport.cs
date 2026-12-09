@@ -19,8 +19,10 @@ public sealed class TestDb : IDisposable
         db.Database.EnsureCreated();
     }
 
+    /// <summary>NoTracking by default, so tests fail if write paths forget AsTracking().</summary>
     public ExoAtlasDbContext Create() =>
-        new(new DbContextOptionsBuilder<ExoAtlasDbContext>().UseSqlite(_connection).Options);
+        new(new DbContextOptionsBuilder<ExoAtlasDbContext>().UseSqlite(_connection)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking).Options);
 
     public void Dispose() => _connection.Dispose();
 }

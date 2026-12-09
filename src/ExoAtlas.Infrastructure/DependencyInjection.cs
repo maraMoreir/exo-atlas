@@ -21,7 +21,8 @@ public static class DependencyInjection
     {
         services.Configure<DatabaseOptions>(config.GetSection(DatabaseOptions.Section));
         var provider = config.GetSection(DatabaseOptions.Section).Get<DatabaseOptions>()?.Provider ?? DatabaseProvider.Sqlite;
-        var cs = config.GetConnectionString(ConnectionStringName) ?? "Data Source=exoatlas.db";
+        var cs = config.GetConnectionString(ConnectionStringName) ?? "Data Source=data/exoatlas.db";
+        if (provider == DatabaseProvider.Sqlite) cs = SqlitePaths.Resolve(cs);
 
         services.AddDbContext<ExoAtlasDbContext>(o =>
         {
@@ -30,7 +31,6 @@ public static class DependencyInjection
                 DatabaseProvider.Postgres => o.UseNpgsql(cs),
                 _ => o.UseSqlite(cs),
             };
-            o.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
         });
         services.AddSingleton(TimeProvider.System);
         return services;
