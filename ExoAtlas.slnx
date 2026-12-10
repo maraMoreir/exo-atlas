@@ -4,6 +4,8 @@
     <Project Path="src/ExoAtlas.Infrastructure/ExoAtlas.Infrastructure.csproj" />
     <Project Path="src/ExoAtlas.Api/ExoAtlas.Api.csproj" />
     <Project Path="src/ExoAtlas.Worker/ExoAtlas.Worker.csproj" />
+    <Project Path="src/ExoAtlas.Migrations.Sqlite/ExoAtlas.Migrations.Sqlite.csproj" />
+    <Project Path="src/ExoAtlas.Migrations.Postgres/ExoAtlas.Migrations.Postgres.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ExoAtlas.Tests/ExoAtlas.Tests.csproj" />

@@ -8,74 +8,79 @@ using Microsoft.Extensions.Options;
 
 namespace ExoAtlas.Infrastructure.Importing;
 
-/// <summary>Runs one import: chooses full vs incremental, imports planets, enriches media and records an <see cref="ImportRun"/>.</summary>
 public sealed class ImportOrchestrator(
-    ExoAtlasDbContext db,
-    IExoplanetArchiveSource archive,
+    ExoAtlasDbContext dbContext,
+    IExoplanetArchiveSource archiveSource,
     ExoplanetImporter importer,
-    MediaEnricher media,
+    MediaEnricher mediaEnricher,
     IOptions<ImportOptions> options,
-    TimeProvider clock,
+    TimeProvider timeProvider,
     ILogger<ImportOrchestrator> logger)
 {
-    public async Task<ImportRun> RunAsync(CancellationToken ct)
+    public async Task<ImportRun> RunAsync(CancellationToken cancellationToken)
     {
-        var fromFile = !string.IsNullOrWhiteSpace(options.Value.SourceFile);
-        var source = fromFile ? new CsvFileArchiveSource(options.Value.SourceFile!) : archive;
+        var sourceFile = options.Value.SourceFile;
+        var importsFromFile = !string.IsNullOrWhiteSpace(sourceFile);
+        var source = importsFromFile ? new CsvFileArchiveSource(sourceFile!) : archiveSource;
+        var kind = importsFromFile ? ImportKind.File : ImportKind.Full;
 
-        // pscomppars has no row-update column: TAP runs are full refreshes (upsert). The watermark is still
-        // recorded when the source provides one (local CSV exports from tables that do have rowupdate).
-        DateTimeOffset? watermark = null;
-        var kind = fromFile ? ImportKind.File : ImportKind.Full;
+        var runId = await StartRunAsync(kind, cancellationToken);
+        using var logScope = logger.BeginScope(new Dictionary<string, object> { ["ImportRunId"] = runId, ["ImportKind"] = kind });
+        logger.LogInformation("Import run started {ImportKind}", kind);
 
-        var run = new ImportRun { Kind = kind, Status = ImportStatus.Running, StartedAt = clock.GetUtcNow() };
-        db.ImportRuns.Add(run);
-        await db.SaveChangesAsync(ct);
-        var runId = run.Id;
-        db.ChangeTracker.Clear();
-
-        using var scope = logger.BeginScope(new Dictionary<string, object> { ["ImportRunId"] = runId, ["ImportKind"] = kind });
-        logger.LogInformation("Import run started {ImportKind} since {Watermark}", kind, watermark);
-
-        ImportStats? stats = null;
+        ImportStats? importStats = null;
         MediaEnrichmentResult? mediaResult = null;
         string? error = null;
         try
         {
-            stats = await importer.ImportAsync(source.StreamAsync(watermark, ct), ct);
+            importStats = await importer.ImportAsync(source.StreamAsync(cancellationToken), cancellationToken);
             if (options.Value.EnrichMedia)
-                mediaResult = await media.RefreshAsync(ct);
+                mediaResult = await mediaEnricher.RefreshAsync(cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            error = ex.Message;
-            logger.LogError(ex, "Import run failed");
+            error = Truncate(exception.Message, MaxErrorLength);
+            logger.LogError(exception, "Import run failed");
         }
 
-        var final = await db.ImportRuns.AsTracking().SingleAsync(r => r.Id == runId, CancellationToken.None);
-        final.FinishedAt = clock.GetUtcNow();
-        final.RowsRead = stats?.RowsRead ?? 0;
-        final.RowsRejected = stats?.RowsRejected ?? 0;
-        final.PlanetsInserted = stats?.Inserted ?? 0;
-        final.PlanetsUpdated = stats?.Updated ?? 0;
-        final.SourceWatermark = Max(watermark, stats?.Watermark);
-        final.MediaTopicsSucceeded = mediaResult?.TopicsSucceeded ?? 0;
-        final.MediaTopicsFailed = mediaResult?.TopicsFailed ?? 0;
-        final.Error = error;
-        final.Status = error is not null ? ImportStatus.Failed
-            : mediaResult is { TopicsFailed: > 0 } ? ImportStatus.PartiallySucceeded
-            : ImportStatus.Succeeded;
-        await db.SaveChangesAsync(CancellationToken.None);
-
-        logger.LogInformation("Import run finished {Status}: {RowsRead} rows, {Inserted} inserted, {Updated} updated, {Rejected} rejected, media {MediaOk}/{MediaFailed}",
-            final.Status, final.RowsRead, final.PlanetsInserted, final.PlanetsUpdated, final.RowsRejected, final.MediaTopicsSucceeded, final.MediaTopicsFailed);
-        return final;
+        var finishedRun = await FinishRunAsync(runId, importStats, mediaResult, error);
+        logger.LogInformation(
+            "Import run finished {Status}: {RowsRead} rows, {Inserted} inserted, {Updated} updated, {Rejected} rejected, media {MediaOk}/{MediaFailed}",
+            finishedRun.Status, finishedRun.RowsRead, finishedRun.PlanetsInserted, finishedRun.PlanetsUpdated,
+            finishedRun.RowsRejected, finishedRun.MediaTopicsSucceeded, finishedRun.MediaTopicsFailed);
+        return finishedRun;
     }
 
-    private static DateTimeOffset? Max(DateTimeOffset? a, DateTimeOffset? b) => (a, b) switch
+    private const int MaxErrorLength = 4000;
+
+    private async Task<int> StartRunAsync(ImportKind kind, CancellationToken cancellationToken)
     {
-        (null, _) => b,
-        (_, null) => a,
-        _ => a > b ? a : b,
-    };
+        var importRun = new ImportRun { Kind = kind, Status = ImportStatus.Running, StartedAt = timeProvider.GetUtcNow() };
+        dbContext.ImportRuns.Add(importRun);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        dbContext.ChangeTracker.Clear();
+        return importRun.Id;
+    }
+
+    private async Task<ImportRun> FinishRunAsync(int runId, ImportStats? importStats, MediaEnrichmentResult? mediaResult, string? error)
+    {
+        var importRun = await dbContext.ImportRuns.AsTracking().SingleAsync(run => run.Id == runId, CancellationToken.None);
+        importRun.FinishedAt = timeProvider.GetUtcNow();
+        importRun.RowsRead = importStats?.RowsRead ?? 0;
+        importRun.RowsRejected = importStats?.RowsRejected ?? 0;
+        importRun.PlanetsInserted = importStats?.Inserted ?? 0;
+        importRun.PlanetsUpdated = importStats?.Updated ?? 0;
+        importRun.SourceWatermark = importStats?.Watermark;
+        importRun.MediaTopicsSucceeded = mediaResult?.TopicsSucceeded ?? 0;
+        importRun.MediaTopicsFailed = mediaResult?.TopicsFailed ?? 0;
+        importRun.Error = error;
+        importRun.Status = error is not null ? ImportStatus.Failed
+            : mediaResult is { TopicsFailed: > 0 } ? ImportStatus.PartiallySucceeded
+            : ImportStatus.Succeeded;
+        await dbContext.SaveChangesAsync(CancellationToken.None);
+        return importRun;
+    }
+
+    private static string Truncate(string text, int maxLength) =>
+        text.Length <= maxLength ? text : text[..maxLength];
 }

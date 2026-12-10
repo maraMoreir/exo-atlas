@@ -3,9 +3,8 @@ using Microsoft.Data.Sqlite;
 namespace ExoAtlas.Infrastructure.Persistence;
 
 /// <summary>
-/// Makes a relative SQLite path independent of the working directory: it is resolved against the repository root
-/// (the folder holding ExoAtlas.slnx, searched upwards from the app and the current directory), so the API and
-/// the worker always share the same file whether started from the repo root or from their project folders.
+/// Resolves a relative SQLite path against the repository root (the folder holding ExoAtlas.slnx),
+/// so the API and the worker share the same file whatever their working directory.
 /// </summary>
 public static class SqlitePaths
 {
@@ -13,22 +12,33 @@ public static class SqlitePaths
 
     public static string Resolve(string connectionString)
     {
-        var b = new SqliteConnectionStringBuilder(connectionString);
-        var source = b.DataSource;
-        if (string.IsNullOrWhiteSpace(source) || source == ":memory:" || source.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(source))
+        var builder = new SqliteConnectionStringBuilder(connectionString);
+        var dataSource = builder.DataSource;
+        if (!IsRelativeFilePath(dataSource))
             return connectionString;
 
-        var root = FindRoot(Directory.GetCurrentDirectory()) ?? FindRoot(AppContext.BaseDirectory) ?? Directory.GetCurrentDirectory();
-        var full = Path.GetFullPath(Path.Combine(root, source));
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        b.DataSource = full;
-        return b.ToString();
+        var rootDirectory = FindRoot(Directory.GetCurrentDirectory())
+            ?? FindRoot(AppContext.BaseDirectory)
+            ?? Directory.GetCurrentDirectory();
+        var fullPath = Path.GetFullPath(Path.Combine(rootDirectory, dataSource));
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        builder.DataSource = fullPath;
+        return builder.ToString();
     }
 
-    internal static string? FindRoot(string start)
+    internal static string? FindRoot(string startDirectory)
     {
-        for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, RootMarker))) return dir.FullName;
+        for (var directory = new DirectoryInfo(startDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, RootMarker)))
+                return directory.FullName;
+        }
         return null;
     }
+
+    private static bool IsRelativeFilePath(string? dataSource) =>
+        !string.IsNullOrWhiteSpace(dataSource)
+        && dataSource != ":memory:"
+        && !dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+        && !Path.IsPathRooted(dataSource);
 }

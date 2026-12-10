@@ -25,13 +25,15 @@ public static class MediaTopics
     public static IReadOnlyList<string> Resolve(string? discoveryFacility, HabitabilityClass habitability)
     {
         var topics = new List<string>(4);
-        var f = discoveryFacility ?? "";
-        if (f.Contains("K2", StringComparison.OrdinalIgnoreCase)) topics.Add(K2.Key);
-        else if (f.Contains("Kepler", StringComparison.OrdinalIgnoreCase)) topics.Add(Kepler.Key);
-        if (f.Contains("Transiting Exoplanet Survey", StringComparison.OrdinalIgnoreCase) || f.Contains("TESS", StringComparison.Ordinal)) topics.Add(Tess.Key);
-        if (f.Contains("James Webb", StringComparison.OrdinalIgnoreCase) || f.Contains("JWST", StringComparison.OrdinalIgnoreCase)) topics.Add(Webb.Key);
-        if (f.Contains("Hubble", StringComparison.OrdinalIgnoreCase)) topics.Add(Hubble.Key);
-        if (f.Contains("Spitzer", StringComparison.OrdinalIgnoreCase)) topics.Add(Spitzer.Key);
+        var facility = discoveryFacility ?? "";
+        bool Mentions(string text) => facility.Contains(text, StringComparison.OrdinalIgnoreCase);
+
+        if (Mentions("K2")) topics.Add(K2.Key);
+        else if (Mentions("Kepler")) topics.Add(Kepler.Key);
+        if (Mentions("Transiting Exoplanet Survey") || facility.Contains("TESS", StringComparison.Ordinal)) topics.Add(Tess.Key);
+        if (Mentions("James Webb") || Mentions("JWST")) topics.Add(Webb.Key);
+        if (Mentions("Hubble")) topics.Add(Hubble.Key);
+        if (Mentions("Spitzer")) topics.Add(Spitzer.Key);
         if (habitability is HabitabilityClass.High or HabitabilityClass.Moderate) topics.Add(HabitableZone.Key);
         topics.Add(Illustration.Key);
         return topics;

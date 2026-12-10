@@ -15,14 +15,16 @@ public sealed class TestDb : IDisposable
     public TestDb()
     {
         _connection.Open();
-        using var db = Create();
-        db.Database.EnsureCreated();
+        using var dbContext = Create();
+        dbContext.Database.Migrate();
     }
 
     /// <summary>NoTracking by default, so tests fail if write paths forget AsTracking().</summary>
     public ExoAtlasDbContext Create() =>
-        new(new DbContextOptionsBuilder<ExoAtlasDbContext>().UseSqlite(_connection)
-            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking).Options);
+        new(new DbContextOptionsBuilder<ExoAtlasDbContext>()
+            .UseSqlite(_connection, sqlite => sqlite.MigrationsAssembly(DatabaseOptions.SqliteMigrationsAssembly))
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .Options);
 
     public void Dispose() => _connection.Dispose();
 }
@@ -31,14 +33,18 @@ public static class Fixtures
 {
     public static string SampleCsvPath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample-exoplanets.csv");
 
-    public static async Task<ImportStats> ImportSampleAsync(ExoAtlasDbContext db, int batchSize = 4)
-    {
-        var importer = new ExoplanetImporter(db, Options.Create(new ImportOptions { BatchSize = batchSize }), TimeProvider.System, NullLogger<ExoplanetImporter>.Instance);
-        return await importer.ImportAsync(new CsvFileArchiveSource(SampleCsvPath).StreamAsync(null, default), default);
-    }
+    public static ExoplanetImporter CreateImporter(ExoAtlasDbContext dbContext, int batchSize = 4) =>
+        new(dbContext, Options.Create(new ImportOptions { BatchSize = batchSize }), TimeProvider.System, NullLogger<ExoplanetImporter>.Instance);
 
-    public static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)
+    public static async Task<ImportStats> ImportSampleAsync(ExoAtlasDbContext dbContext, int batchSize = 4) =>
+        await CreateImporter(dbContext, batchSize).ImportAsync(new CsvFileArchiveSource(SampleCsvPath).StreamAsync(default), default);
+
+    public static async IAsyncEnumerable<TItem> ToAsync<TItem>(IEnumerable<TItem> items)
     {
-        foreach (var i in items) { await Task.Yield(); yield return i; }
+        foreach (var item in items)
+        {
+            await Task.Yield();
+            yield return item;
+        }
     }
 }

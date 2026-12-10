@@ -1,6 +1,5 @@
 namespace ExoAtlas.Domain;
 
-/// <summary>A Solar System body used as a comparison baseline. Values are in the domain's canonical units.</summary>
 public sealed record ReferenceBody(
     string Id,
     string Name,

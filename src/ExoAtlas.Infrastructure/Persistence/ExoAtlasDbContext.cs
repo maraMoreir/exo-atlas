@@ -12,69 +12,84 @@ public class ExoAtlasDbContext(DbContextOptions<ExoAtlasDbContext> options) : Db
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
     public DbSet<ImportRun> ImportRuns => Set<ImportRun>();
 
-    protected override void OnModelCreating(ModelBuilder b)
+    private const string TrigramExtension = "pg_trgm";
+    private const string TrigramOperators = "gin_trgm_ops";
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        b.Entity<HostStar>(e =>
+        var usesPostgres = Database.IsNpgsql();
+        if (usesPostgres)
+            modelBuilder.HasPostgresExtension(TrigramExtension);
+
+        modelBuilder.Entity<HostStar>(entity =>
         {
-            e.ToTable("host_stars");
-            e.Property(x => x.Name).HasMaxLength(200);
-            e.Property(x => x.SpectralType).HasMaxLength(64);
-            e.Property(x => x.SpectralClass).HasMaxLength(1);
-            e.HasIndex(x => x.Name).IsUnique();
-            e.HasIndex(x => x.SpectralClass);
+            entity.ToTable("host_stars");
+            entity.Property(star => star.Name).HasMaxLength(200);
+            entity.Property(star => star.SearchName).HasMaxLength(200);
+            entity.Property(star => star.SpectralType).HasMaxLength(64);
+            entity.Property(star => star.SpectralClass).HasMaxLength(1);
+            entity.HasIndex(star => star.Name).IsUnique();
+            entity.HasIndex(star => star.SpectralClass);
+            if (usesPostgres)
+                entity.HasIndex(star => star.SearchName).HasMethod("gin").HasOperators(TrigramOperators);
+            else
+                entity.HasIndex(star => star.SearchName);
         });
 
-        b.Entity<Exoplanet>(e =>
+        modelBuilder.Entity<Exoplanet>(entity =>
         {
-            e.ToTable("exoplanets");
-            e.Property(x => x.Name).HasMaxLength(200);
-            e.Property(x => x.SearchName).HasMaxLength(200);
-            e.Property(x => x.DiscoveryMethod).HasMaxLength(100);
-            e.Property(x => x.DiscoveryFacility).HasMaxLength(200);
-            e.Property(x => x.HabitabilityMissingFields).HasMaxLength(200);
-            e.Property(x => x.DerivedFields).HasMaxLength(200);
-            e.Property(x => x.MediaTopics).HasMaxLength(200);
-            e.Ignore(x => x.Habitability);
-            e.Ignore(x => x.Comparison);
-            e.Ignore(x => x.MediaTopicList);
-            e.HasOne(x => x.HostStar).WithMany(h => h.Planets).HasForeignKey(x => x.HostStarId);
+            entity.ToTable("exoplanets");
+            entity.Property(planet => planet.Name).HasMaxLength(200);
+            entity.Property(planet => planet.SearchName).HasMaxLength(200);
+            entity.Property(planet => planet.DiscoveryMethod).HasMaxLength(100);
+            entity.Property(planet => planet.DiscoveryFacility).HasMaxLength(200);
+            entity.Property(planet => planet.HabitabilityMissingFields).HasMaxLength(200);
+            entity.Property(planet => planet.HabitabilityInsolationComponent).HasColumnName("HabitabilityEnergyComponent");
+            entity.Property(planet => planet.DerivedFields).HasMaxLength(200);
+            entity.Property(planet => planet.MediaTopics).HasMaxLength(200);
+            entity.Ignore(planet => planet.Habitability);
+            entity.Ignore(planet => planet.Comparison);
+            entity.Ignore(planet => planet.MediaTopicList);
+            entity.HasOne(planet => planet.HostStar).WithMany(star => star.Planets).HasForeignKey(planet => planet.HostStarId);
 
-            // Read-optimized: one index per filterable/sortable column, plus composites for common combos.
-            e.HasIndex(x => x.Name).IsUnique();
-            e.HasIndex(x => x.SearchName);
-            e.HasIndex(x => x.RadiusEarth);
-            e.HasIndex(x => x.MassEarth);
-            e.HasIndex(x => x.OrbitalPeriodDays);
-            e.HasIndex(x => x.SemiMajorAxisAu);
-            e.HasIndex(x => x.EquilibriumTempK);
-            e.HasIndex(x => x.InsolationEarth);
-            e.HasIndex(x => x.DistanceLightYears);
-            e.HasIndex(x => x.DiscoveryYear);
-            e.HasIndex(x => x.HabitabilityValue);
-            e.HasIndex(x => new { x.DiscoveryMethod, x.DiscoveryYear });
-            e.HasIndex(x => new { x.HabitabilityClass, x.HabitabilityValue });
+            entity.HasIndex(planet => planet.Name).IsUnique();
+            if (usesPostgres)
+                entity.HasIndex(planet => planet.SearchName).HasMethod("gin").HasOperators(TrigramOperators);
+            else
+                entity.HasIndex(planet => planet.SearchName);
+            entity.HasIndex(planet => planet.RadiusEarth);
+            entity.HasIndex(planet => planet.MassEarth);
+            entity.HasIndex(planet => planet.OrbitalPeriodDays);
+            entity.HasIndex(planet => planet.SemiMajorAxisAu);
+            entity.HasIndex(planet => planet.EquilibriumTempK);
+            entity.HasIndex(planet => planet.InsolationEarth);
+            entity.HasIndex(planet => planet.DistanceLightYears);
+            entity.HasIndex(planet => planet.DiscoveryYear);
+            entity.HasIndex(planet => planet.HabitabilityValue);
+            entity.HasIndex(planet => new { planet.DiscoveryMethod, planet.DiscoveryYear });
+            entity.HasIndex(planet => new { planet.HabitabilityClass, planet.HabitabilityValue });
         });
 
-        b.Entity<MediaAsset>(e =>
+        modelBuilder.Entity<MediaAsset>(entity =>
         {
-            e.ToTable("media_assets");
-            e.Property(x => x.NasaId).HasMaxLength(200);
-            e.Property(x => x.Topic).HasMaxLength(64);
-            e.Property(x => x.Title).HasMaxLength(500);
-            e.Property(x => x.Description).HasMaxLength(4000);
-            e.Property(x => x.PreviewUrl).HasMaxLength(1000);
-            e.Property(x => x.DetailsUrl).HasMaxLength(1000);
-            e.Property(x => x.Center).HasMaxLength(64);
-            e.HasIndex(x => new { x.Topic, x.NasaId }).IsUnique();
-            e.HasIndex(x => new { x.Topic, x.Rank });
+            entity.ToTable("media_assets");
+            entity.Property(asset => asset.NasaId).HasMaxLength(200);
+            entity.Property(asset => asset.Topic).HasMaxLength(64);
+            entity.Property(asset => asset.Title).HasMaxLength(500);
+            entity.Property(asset => asset.Description).HasMaxLength(4000);
+            entity.Property(asset => asset.PreviewUrl).HasMaxLength(1000);
+            entity.Property(asset => asset.DetailsUrl).HasMaxLength(1000);
+            entity.Property(asset => asset.Center).HasMaxLength(64);
+            entity.HasIndex(asset => new { asset.Topic, asset.NasaId }).IsUnique();
+            entity.HasIndex(asset => new { asset.Topic, asset.Rank });
         });
 
-        b.Entity<ImportRun>(e =>
+        modelBuilder.Entity<ImportRun>(entity =>
         {
-            e.ToTable("import_runs");
-            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
-            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
-            e.Property(x => x.Error).HasMaxLength(4000);
+            entity.ToTable("import_runs");
+            entity.Property(run => run.Kind).HasConversion<string>().HasMaxLength(20);
+            entity.Property(run => run.Status).HasConversion<string>().HasMaxLength(20);
+            entity.Property(run => run.Error).HasMaxLength(4000);
         });
     }
 }

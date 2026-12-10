@@ -28,73 +28,112 @@ public sealed record NormalizedPlanet(
     DateTimeOffset? SourceUpdatedAt);
 
 /// <summary>
-/// Converts archive rows to canonical units (R⊕, M⊕, days, AU, K, S⊕, pc, linear L☉) and handles nulls explicitly:
-/// invalid values (≤0 where physically impossible, NaN) become null; a few gaps are filled by well-known relations
-/// and recorded in <see cref="NormalizedPlanet.DerivedFields"/> so the UI can flag them as estimates.
+/// Converts archive rows to canonical units (R⊕, M⊕, days, AU, K, S⊕, pc, linear L☉). Physically impossible
+/// values become null, and a few gaps are filled by well-known relations and listed in
+/// <see cref="NormalizedPlanet.DerivedFields"/> so the UI can flag them as estimates.
 /// </summary>
 public static class PlanetNormalizer
 {
+    public static class DerivedField
+    {
+        public const string Radius = "radius";
+        public const string Mass = "mass";
+        public const string StellarLuminosity = "stellarLuminosity";
+        public const string SemiMajorAxis = "semiMajorAxis";
+        public const string Insolation = "insolation";
+        public const string EquilibriumTemperature = "equilibriumTemperature";
+    }
+
     public static NormalizedPlanet? Normalize(ArchivePlanetRow row)
     {
         if (string.IsNullOrWhiteSpace(row.PlanetName) || string.IsNullOrWhiteSpace(row.HostName))
             return null;
 
-        var derived = new List<string>();
+        var derivedFields = new List<string>();
 
-        double? radius = Positive(row.RadiusEarth);
-        if (radius is null && Positive(row.RadiusJupiter) is { } rj) { radius = rj * Units.EarthRadiiPerJupiterRadius; derived.Add("radius"); }
-
-        double? mass = Positive(row.MassEarth);
-        if (mass is null && Positive(row.MassJupiter) is { } mj) { mass = mj * Units.EarthMassesPerJupiterMass; derived.Add("mass"); }
-
-        var teff = Positive(row.StellarTeffK);
-        var rStar = Positive(row.StellarRadiusSun);
-        var mStar = Positive(row.StellarMassSun);
-        var period = Positive(row.OrbitalPeriodDays);
-
-        double? luminosity = row.StellarLogLuminosity is { } logL ? Math.Pow(10, logL) : null;
-        if (luminosity is null && teff is { } t && rStar is { } rs)
+        var radiusEarth = Positive(row.RadiusEarth);
+        if (radiusEarth is null && Positive(row.RadiusJupiter) is { } radiusJupiter)
         {
-            luminosity = rs * rs * Math.Pow(t / Units.SolarEffectiveTempK, 4); // Stefan–Boltzmann
-            derived.Add("stellarLuminosity");
+            radiusEarth = radiusJupiter * Units.EarthRadiiPerJupiterRadius;
+            derivedFields.Add(DerivedField.Radius);
         }
 
-        double? a = Positive(row.SemiMajorAxisAu);
-        if (a is null && period is { } p && mStar is { } ms)
+        var massEarth = Positive(row.MassEarth);
+        if (massEarth is null && Positive(row.MassJupiter) is { } massJupiter)
         {
-            var years = p / 365.25;
-            a = Math.Cbrt(ms * years * years); // Kepler's third law
-            derived.Add("semiMajorAxis");
+            massEarth = massJupiter * Units.EarthMassesPerJupiterMass;
+            derivedFields.Add(DerivedField.Mass);
         }
 
-        double? insolation = row.InsolationEarth is { } s && s >= 0 ? s : null;
-        if (insolation is null && luminosity is { } l && a is { } au)
+        var starTemperatureK = Positive(row.StellarTeffK);
+        var starRadiusSun = Positive(row.StellarRadiusSun);
+        var starMassSun = Positive(row.StellarMassSun);
+        var orbitalPeriodDays = Positive(row.OrbitalPeriodDays);
+
+        double? luminositySun = row.StellarLogLuminosity is { } logLuminosity ? Math.Pow(10, logLuminosity) : null;
+        if (luminositySun is null && starTemperatureK is { } temperatureK && starRadiusSun is { } radiusSun)
         {
-            insolation = l / (au * au);
-            derived.Add("insolation");
+            luminositySun = StefanBoltzmannLuminosity(radiusSun, temperatureK);
+            derivedFields.Add(DerivedField.StellarLuminosity);
         }
 
-        double? teq = Positive(row.EquilibriumTempK);
-        if (teq is null && teff is { } tf && rStar is { } rr && a is { } ax)
+        var semiMajorAxisAu = Positive(row.SemiMajorAxisAu);
+        if (semiMajorAxisAu is null && orbitalPeriodDays is { } periodDays && starMassSun is { } massSun)
         {
-            teq = tf * Math.Sqrt(rr * Units.AuPerSolarRadius / (2 * ax)) * Math.Pow(1 - Units.AssumedBondAlbedo, 0.25);
-            derived.Add("equilibriumTemperature");
+            semiMajorAxisAu = KeplerSemiMajorAxis(periodDays, massSun);
+            derivedFields.Add(DerivedField.SemiMajorAxis);
         }
 
-        var eccentricity = row.Eccentricity is { } e && e >= 0 && e < 1 ? e : (double?)null;
-        var distance = Positive(row.DistanceParsecs);
+        double? insolationEarth = row.InsolationEarth is { } measuredInsolation && measuredInsolation >= 0 ? measuredInsolation : null;
+        if (insolationEarth is null && luminositySun is { } luminosity && semiMajorAxisAu is { } distanceAu)
+        {
+            insolationEarth = luminosity / (distanceAu * distanceAu);
+            derivedFields.Add(DerivedField.Insolation);
+        }
+
+        var equilibriumTempK = Positive(row.EquilibriumTempK);
+        if (equilibriumTempK is null && starTemperatureK is { } effectiveTempK && starRadiusSun is { } stellarRadius && semiMajorAxisAu is { } orbitAu)
+        {
+            equilibriumTempK = EquilibriumTemperature(effectiveTempK, stellarRadius, orbitAu);
+            derivedFields.Add(DerivedField.EquilibriumTemperature);
+        }
+
+        double? eccentricity = row.Eccentricity is { } rawEccentricity && rawEccentricity is >= 0 and < 1 ? rawEccentricity : null;
+        var distanceParsecs = Positive(row.DistanceParsecs);
 
         var star = new NormalizedStar(
-            row.HostName.Trim(), Clean(row.SpectralType), teff, rStar, mStar, Round(luminosity), row.StellarMetallicity,
-            distance, row.RightAscensionDeg, row.DeclinationDeg, row.StarsInSystem, row.PlanetsInSystem);
+            row.HostName.Trim(), Clean(row.SpectralType), starTemperatureK, starRadiusSun, starMassSun, Round(luminositySun),
+            row.StellarMetallicity, distanceParsecs, row.RightAscensionDeg, row.DeclinationDeg, row.StarsInSystem, row.PlanetsInSystem);
+
+        var measurements = new PlanetMeasurements(
+            Round(radiusEarth), Round(massEarth), orbitalPeriodDays, Round(semiMajorAxisAu), eccentricity,
+            Round(equilibriumTempK), Round(insolationEarth), distanceParsecs);
 
         return new NormalizedPlanet(
             row.PlanetName.Trim(), star, Clean(row.DiscoveryMethod), row.DiscoveryYear, Clean(row.DiscoveryFacility),
-            new PlanetMeasurements(Round(radius), Round(mass), period, Round(a), eccentricity, Round(teq), Round(insolation), distance),
-            derived, row.RowUpdatedAt);
+            measurements, derivedFields, row.RowUpdatedAt);
     }
 
-    private static double? Positive(double? v) => v is { } x && double.IsFinite(x) && x > 0 ? x : null;
-    private static double? Round(double? v) => v is null ? null : Math.Round(v.Value, 6);
-    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    private static double StefanBoltzmannLuminosity(double radiusSun, double effectiveTempK) =>
+        radiusSun * radiusSun * Math.Pow(effectiveTempK / Units.SolarEffectiveTempK, 4);
+
+    private static double KeplerSemiMajorAxis(double orbitalPeriodDays, double starMassSun)
+    {
+        var periodYears = orbitalPeriodDays / Units.DaysPerJulianYear;
+        return Math.Cbrt(starMassSun * periodYears * periodYears);
+    }
+
+    private static double EquilibriumTemperature(double effectiveTempK, double starRadiusSun, double semiMajorAxisAu) =>
+        effectiveTempK
+        * Math.Sqrt(starRadiusSun * Units.AuPerSolarRadius / (2 * semiMajorAxisAu))
+        * Math.Pow(1 - Units.AssumedBondAlbedo, 0.25);
+
+    private static double? Positive(double? value) =>
+        value is { } number && double.IsFinite(number) && number > 0 ? number : null;
+
+    private static double? Round(double? value) =>
+        value is { } number ? Math.Round(number, 6) : null;
+
+    private static string? Clean(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

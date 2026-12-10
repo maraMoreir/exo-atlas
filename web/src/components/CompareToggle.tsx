@@ -2,19 +2,23 @@ import { compareStore, MAX_COMPARE, useCompare, type PickedPlanet } from "../lib
 
 export function CompareToggle({ planet, compact }: { planet: PickedPlanet; compact?: boolean }) {
   const picked = useCompare();
-  const on = picked.some((p) => p.id === planet.id);
-  const full = !on && picked.length >= MAX_COMPARE;
+  const selected = picked.some((pickedPlanet) => pickedPlanet.id === planet.id);
+  const full = !selected && picked.length >= MAX_COMPARE;
   return (
     <button
       type="button"
-      className={`cmp-toggle ${on ? "is-on" : ""} ${compact ? "cmp-toggle--compact" : ""}`}
-      aria-pressed={on}
+      className={`cmp-toggle ${selected ? "is-on" : ""} ${compact ? "cmp-toggle--compact" : ""}`}
+      aria-pressed={selected}
       disabled={full}
       title={full ? `Já há ${MAX_COMPARE} planetas na comparação` : undefined}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); compareStore.toggle(planet); }}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        compareStore.toggle(planet);
+      }}
     >
       <span aria-hidden="true" className="cmp-toggle-box" />
-      {on ? "Na comparação" : "Comparar"}
+      {selected ? "Na comparação" : "Comparar"}
     </button>
   );
 }

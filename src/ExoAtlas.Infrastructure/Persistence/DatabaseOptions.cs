@@ -5,7 +5,9 @@ public enum DatabaseProvider { Sqlite, Postgres }
 public sealed class DatabaseOptions
 {
     public const string Section = "Database";
+    public const string SqliteMigrationsAssembly = "ExoAtlas.Migrations.Sqlite";
+    public const string PostgresMigrationsAssembly = "ExoAtlas.Migrations.Postgres";
+
     public DatabaseProvider Provider { get; set; } = DatabaseProvider.Sqlite;
-    /// <summary>Create the schema on startup when it does not exist (MVP; switch to migrations for production).</summary>
-    public bool EnsureCreated { get; set; } = true;
+    public bool ApplyMigrations { get; set; } = true;
 }

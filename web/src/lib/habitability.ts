@@ -9,10 +9,8 @@ export const HAB: Record<HabitabilityClass, { label: string; color: string; hint
 
 export const HAB_ORDER: HabitabilityClass[] = ["High", "Moderate", "Low", "InsufficientData"];
 
-/** Field names reported in habitability.missingFields / measurements.derivedFields, in Portuguese. */
 export const FIELD_LABELS: Record<string, string> = {
   equilibriumTemperature: "temperatura de equilíbrio",
-  stellarFlux: "fluxo estelar",
   insolation: "fluxo estelar",
   semiMajorAxis: "semi-eixo maior",
   stellarLuminosity: "luminosidade da estrela",
@@ -20,4 +18,4 @@ export const FIELD_LABELS: Record<string, string> = {
   mass: "massa",
 };
 
-export const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f;
+export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field;

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { ApiError, apiIsRemote } from "../api/client";
 
+const OFFLINE_STATUSES = [0, 500, 502, 504];
 const WAKE_HINT = "O servidor gratuito dorme quando ninguém usa e leva até um minuto para acordar. Já já os dados aparecem.";
 
 export function ErrorPanel({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const offline = error instanceof ApiError && (error.status === 0 || error.status === 502 || error.status === 504 || error.status === 500);
+  const offline = error instanceof ApiError && OFFLINE_STATUSES.includes(error.status);
   return (
     <div className="panel state-panel" role="alert">
       <h3>{offline ? "A API do ExoAtlas não respondeu" : "Algo deu errado nesta consulta"}</h3>
@@ -31,11 +32,11 @@ export function Loading({ label = "Carregando dados" }: { label?: string }) {
   );
 }
 
-function useSlow(ms: number) {
+function useSlow(delayMs: number) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setSlow(true), ms);
-    return () => clearTimeout(t);
-  }, [ms]);
+    const timeout = setTimeout(() => setSlow(true), delayMs);
+    return () => clearTimeout(timeout);
+  }, [delayMs]);
   return slow;
 }

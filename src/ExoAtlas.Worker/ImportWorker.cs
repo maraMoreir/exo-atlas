@@ -5,53 +5,54 @@ using Microsoft.Extensions.Options;
 namespace ExoAtlas.Worker;
 
 /// <summary>
-/// Periodically runs the import + media enrichment outside of any user request.
-/// The first run is a full import; later runs are incremental (rows updated after the last watermark).
+/// Runs the planet import and media enrichment outside of any user request: once with --once,
+/// otherwise on startup and then every Import:Interval.
 /// </summary>
 public sealed class ImportWorker(
-    IServiceScopeFactory scopes,
+    IServiceScopeFactory scopeFactory,
     IOptions<ImportOptions> options,
-    IHostApplicationLifetime lifetime,
+    IHostApplicationLifetime applicationLifetime,
     WorkerMode mode,
     ILogger<ImportWorker> logger) : BackgroundService
 {
+    private const int FailureExitCode = 1;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (mode.RunOnce)
         {
-            // Exit code 1 when the single run fails, so scripts (e.g. the Docker build) can react to it.
-            if (!await RunOnceAsync(stoppingToken)) Environment.ExitCode = 1;
-            lifetime.StopApplication();
+            var succeeded = await RunImportAsync(stoppingToken);
+            if (!succeeded) Environment.ExitCode = FailureExitCode;
+            applicationLifetime.StopApplication();
             return;
         }
 
         if (options.Value.RunOnStartup)
-            await RunOnceAsync(stoppingToken);
+            await RunImportAsync(stoppingToken);
 
         using var timer = new PeriodicTimer(options.Value.Interval);
         logger.LogInformation("Import scheduler started, interval {Interval}", options.Value.Interval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
-            await RunOnceAsync(stoppingToken);
+            await RunImportAsync(stoppingToken);
     }
 
-    private async Task<bool> RunOnceAsync(CancellationToken ct)
+    private async Task<bool> RunImportAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await using var scope = scopes.CreateAsyncScope();
+            await using var scope = scopeFactory.CreateAsyncScope();
             var orchestrator = scope.ServiceProvider.GetRequiredService<ImportOrchestrator>();
-            var run = await orchestrator.RunAsync(ct);
-            return run.Status != ImportStatus.Failed;
+            var importRun = await orchestrator.RunAsync(cancellationToken);
+            return importRun.Status != ImportStatus.Failed;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             logger.LogInformation("Import cancelled by shutdown");
             return false;
         }
-        catch (Exception ex)
+        catch (Exception exception)
         {
-            // Never let one failed run kill the scheduler.
-            logger.LogError(ex, "Unhandled error in import run");
+            logger.LogError(exception, "Unhandled error in import run");
             return false;
         }
     }

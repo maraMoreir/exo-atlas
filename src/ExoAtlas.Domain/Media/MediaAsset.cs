@@ -1,6 +1,5 @@
 namespace ExoAtlas.Domain.Media;
 
-/// <summary>Image metadata cached from the NASA Image and Video Library, grouped by topic.</summary>
 public class MediaAsset
 {
     public int Id { get; set; }

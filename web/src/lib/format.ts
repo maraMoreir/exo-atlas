@@ -1,30 +1,34 @@
-const nf = (max: number) => new Intl.NumberFormat("pt-BR", { maximumFractionDigits: max });
-const cache = new Map<number, Intl.NumberFormat>();
-function fmt(max: number) {
-  let f = cache.get(max);
-  if (!f) cache.set(max, (f = nf(max)));
-  return f;
+const formatters = new Map<number, Intl.NumberFormat>();
+
+function formatterFor(maxFractionDigits: number) {
+  let formatter = formatters.get(maxFractionDigits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: maxFractionDigits });
+    formatters.set(maxFractionDigits, formatter);
+  }
+  return formatter;
 }
 
-/** Formats a number with sensible precision for its magnitude; null renders as an em dash. */
-export function num(v: number | null | undefined, digits?: number): string {
-  if (v === null || v === undefined || Number.isNaN(v)) return "—";
-  if (digits !== undefined) return fmt(digits).format(v);
-  const a = Math.abs(v);
-  if (a !== 0 && a < 0.01) return v.toExponential(1).replace(".", ",");
-  if (a < 10) return fmt(2).format(v);
-  if (a < 1000) return fmt(1).format(v);
-  return fmt(0).format(v);
+const isMissing = (value: number | null | undefined): value is null | undefined => value === null || value === undefined;
+
+export function num(value: number | null | undefined, digits?: number): string {
+  if (isMissing(value) || Number.isNaN(value)) return "—";
+  if (digits !== undefined) return formatterFor(digits).format(value);
+  const magnitude = Math.abs(value);
+  if (magnitude !== 0 && magnitude < 0.01) return value.toExponential(1).replace(".", ",");
+  if (magnitude < 10) return formatterFor(2).format(value);
+  if (magnitude < 1000) return formatterFor(1).format(value);
+  return formatterFor(0).format(value);
 }
 
-export function withUnit(v: number | null | undefined, unit: string, digits?: number) {
-  return v === null || v === undefined ? "—" : `${num(v, digits)} ${unit}`;
+export function withUnit(value: number | null | undefined, unit: string, digits?: number) {
+  return isMissing(value) ? "—" : `${num(value, digits)} ${unit}`;
 }
 
-export function ratio(v: number | null | undefined) {
-  return v === null || v === undefined ? "—" : `${num(v)}×`;
+export function ratio(value: number | null | undefined) {
+  return isMissing(value) ? "—" : `${num(value)}×`;
 }
 
-export function kelvinToCelsius(k: number | null | undefined) {
-  return k === null || k === undefined ? null : k - 273.15;
+export function kelvinToCelsius(kelvin: number | null | undefined) {
+  return isMissing(kelvin) ? null : kelvin - 273.15;
 }

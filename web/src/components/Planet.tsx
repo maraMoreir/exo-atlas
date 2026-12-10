@@ -13,18 +13,18 @@ interface Props {
 
 /** A procedurally shaded globe: no exoplanet has a real photo, so its look comes from its own measurements. */
 export function Planet({ id, tempK, radiusEarth, massEarth = null, size, spin, className }: Props) {
-  const l = planetLook(id, tempK, radiusEarth, massEarth);
+  const look = planetLook(id, tempK, radiusEarth, massEarth);
   const style = {
     "--size": `${size}px`,
-    "--base": l.base,
-    "--light": l.light,
-    "--shade": l.shade,
-    "--atmo": l.atmosphere,
-    "--tilt": `${l.tilt}deg`,
-    "--band-offset": `${l.bandSeed % 37}%`,
+    "--base": look.base,
+    "--light": look.light,
+    "--shade": look.shade,
+    "--atmo": look.atmosphere,
+    "--tilt": `${look.tilt}deg`,
+    "--band-offset": `${look.bandSeed % 37}%`,
   } as CSSProperties;
   return (
-    <div className={`planet ${l.banded ? "planet--banded" : "planet--rocky"} ${spin ? "planet--spin" : ""} ${className ?? ""}`} style={style} aria-hidden="true">
+    <div className={`planet ${look.banded ? "planet--banded" : "planet--rocky"} ${spin ? "planet--spin" : ""} ${className ?? ""}`} style={style} aria-hidden="true">
       <div className="planet-surface" />
       <div className="planet-shade" />
     </div>

@@ -1,12 +1,13 @@
 namespace ExoAtlas.Domain.Planets;
 
-/// <summary>Read model for a host star. Units: K, R☉, M☉, L☉ (linear), pc / ly.</summary>
 public class HostStar
 {
+    private const string KnownSpectralClasses = "OBAFGKMLTYDW";
+
     public int Id { get; set; }
     public required string Name { get; set; }
+    public string SearchName { get; set; } = "";
     public string? SpectralType { get; set; }
-    /// <summary>First letter of the spectral type (O, B, A, F, G, K, M…), used for filtering.</summary>
     public string? SpectralClass { get; set; }
     public double? EffectiveTempK { get; set; }
     public double? RadiusSun { get; set; }
@@ -25,7 +26,7 @@ public class HostStar
     public static string? SpectralClassOf(string? spectralType)
     {
         if (string.IsNullOrWhiteSpace(spectralType)) return null;
-        var c = char.ToUpperInvariant(spectralType.TrimStart()[0]);
-        return "OBAFGKMLTYDW".Contains(c) ? c.ToString() : null;
+        var firstLetter = char.ToUpperInvariant(spectralType.TrimStart()[0]);
+        return KnownSpectralClasses.Contains(firstLetter) ? firstLetter.ToString() : null;
     }
 }

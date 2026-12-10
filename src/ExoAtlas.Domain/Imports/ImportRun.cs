@@ -1,10 +1,9 @@
 namespace ExoAtlas.Domain.Imports;
 
-public enum ImportKind { Full, Incremental, File }
+public enum ImportKind { Full, File }
 
 public enum ImportStatus { Running, Succeeded, PartiallySucceeded, Failed }
 
-/// <summary>Audit record of one import/enrichment run; also stores the incremental watermark.</summary>
 public class ImportRun
 {
     public int Id { get; set; }
@@ -18,7 +17,6 @@ public class ImportRun
     public int PlanetsUpdated { get; set; }
     public int MediaTopicsSucceeded { get; set; }
     public int MediaTopicsFailed { get; set; }
-    /// <summary>Max source "rowupdate" seen; next incremental run asks for rows updated after it.</summary>
     public DateTimeOffset? SourceWatermark { get; set; }
     public string? Error { get; set; }
 }

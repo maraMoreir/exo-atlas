@@ -1,5 +1,6 @@
 using ExoAtlas.Domain.Comparison;
 using ExoAtlas.Domain.Habitability;
+using ExoAtlas.Domain.Imports;
 
 namespace ExoAtlas.Infrastructure.Queries;
 
@@ -10,14 +11,14 @@ public sealed record HabitabilityDto(
     HabitabilityClass Class,
     string Label,
     double? TemperatureComponent,
-    double? EnergyComponent,
+    double? InsolationComponent,
     double? SizeComponent,
     IReadOnlyList<string> MissingFields)
 {
     public const string Disclaimer = "Índice heurístico e educacional; não é uma probabilidade científica de habitabilidade.";
 
-    public static HabitabilityDto From(HabitabilityScore s) =>
-        new(s.Value, s.Class, s.Label, s.TemperatureComponent, s.EnergyComponent, s.SizeComponent, s.MissingFields);
+    public static HabitabilityDto From(HabitabilityScore score) =>
+        new(score.Value, score.Class, score.Label, score.TemperatureComponent, score.InsolationComponent, score.SizeComponent, score.MissingFields);
 }
 
 public sealed record MediaDto(string NasaId, string Topic, string Title, string? Description, string? PreviewUrl, string DetailsUrl, string? Center, DateTimeOffset? DateCreated);
@@ -82,3 +83,23 @@ public sealed record CompareMetric(string Key, string Label, string Unit, string
 /// in the same order as <see cref="Metrics"/> and <see cref="Bodies"/>; null means the value is unknown.
 /// </summary>
 public sealed record CompareResult(IReadOnlyList<CompareBody> Bodies, IReadOnlyList<CompareMetric> Metrics, IReadOnlyList<IReadOnlyList<double?>> Matrix);
+
+public sealed record ImportRunDto(
+    int Id,
+    ImportKind Kind,
+    ImportStatus Status,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? FinishedAt,
+    int RowsRead,
+    int RowsRejected,
+    int PlanetsInserted,
+    int PlanetsUpdated,
+    int MediaTopicsSucceeded,
+    int MediaTopicsFailed,
+    bool HasError)
+{
+    public static ImportRunDto From(ImportRun importRun) => new(
+        importRun.Id, importRun.Kind, importRun.Status, importRun.StartedAt, importRun.FinishedAt,
+        importRun.RowsRead, importRun.RowsRejected, importRun.PlanetsInserted, importRun.PlanetsUpdated,
+        importRun.MediaTopicsSucceeded, importRun.MediaTopicsFailed, importRun.Error is not null);
+}

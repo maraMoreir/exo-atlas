@@ -7,67 +7,95 @@ import { MetricBars } from "../components/MetricBars";
 import { Planet } from "../components/Planet";
 import { RadarChart, type Series } from "../components/RadarChart";
 import { ErrorPanel, Loading } from "../components/States";
-import { compareStore, MAX_COMPARE, useCompare } from "../lib/compareStore";
+import { compareStore, MAX_COMPARE, useCompare, type PickedPlanet } from "../lib/compareStore";
 import { num } from "../lib/format";
 import { useDebounced } from "../lib/useDebounced";
 
 const PLANET_COLORS = ["#ffb35c", "#a68bff", "#5ef2b5", "#ff7ab8"];
-const REF_COLORS: Record<string, string> = { earth: "#7fd4ff", jupiter: "#d9b48a" };
+const REFERENCE_COLORS: Record<string, string> = { earth: "#7fd4ff", jupiter: "#d9b48a" };
+const FALLBACK_REFERENCE_COLOR = "#ccc";
+const PLACEHOLDER_NAME_PREFIX = "#";
 
-function parseIds(v: string | null) {
-  return (v ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, MAX_COMPARE);
+function parseIds(rawIds: string | null) {
+  return (rawIds ?? "")
+    .split(",")
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0)
+    .slice(0, MAX_COMPARE);
+}
+
+function toPicked(planet: { id: number; name: string; radiusEarth: number | null; equilibriumTempK: number | null }): PickedPlanet {
+  return { id: planet.id, name: planet.name, radiusEarth: planet.radiusEarth, equilibriumTempK: planet.equilibriumTempK };
+}
+
+function metricValue(data: CompareResult, metricKey: string, bodyId: string) {
+  return data.metrics.find((metric) => metric.key === metricKey)?.values.find((value) => value.bodyId === bodyId)?.value ?? null;
 }
 
 export function ComparePage() {
-  const [sp, setSp] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const picked = useCompare();
-  const includeEarth = sp.get("terra") !== "0";
-  const includeJupiter = sp.get("jupiter") === "1";
+  const includeEarth = searchParams.get("terra") !== "0";
+  const includeJupiter = searchParams.get("jupiter") === "1";
   const [hidden, setHidden] = useState<Set<string>>(new Set());
 
-  // A shared link (?ids=…) wins over the local selection once, on arrival.
+  const ids = picked.map((planet) => planet.id);
+  const idsKey = ids.join(",");
+
   useEffect(() => {
-    const fromUrl = parseIds(sp.get("ids"));
-    if (fromUrl.length && fromUrl.join(",") !== picked.map((p) => p.id).join(","))
-      compareStore.replace(fromUrl.map((id) => picked.find((p) => p.id === id) ?? { id, name: `#${id}`, radiusEarth: null, equilibriumTempK: null }));
+    const idsFromUrl = parseIds(searchParams.get("ids"));
+    if (idsFromUrl.length && idsFromUrl.join(",") !== idsKey) {
+      compareStore.replace(idsFromUrl.map((id) =>
+        picked.find((planet) => planet.id === id)
+        ?? { id, name: `${PLACEHOLDER_NAME_PREFIX}${id}`, radiusEarth: null, equilibriumTempK: null }));
+    }
     document.title = "Comparar · ExoAtlas";
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  const ids = picked.map((p) => p.id);
   useEffect(() => {
-    setSp((prev) => {
-      const n = new URLSearchParams(prev);
-      if (ids.length) n.set("ids", ids.join(",")); else n.delete("ids");
-      return n;
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (idsKey) next.set("ids", idsKey); else next.delete("ids");
+      return next;
     }, { replace: true });
-  }, [ids.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [idsKey, setSearchParams]);
 
-  const q = useQuery({
-    queryKey: ["compare", ids.join(","), includeEarth, includeJupiter],
+  const compareQuery = useQuery({
+    queryKey: ["compare", idsKey, includeEarth, includeJupiter],
     queryFn: ({ signal }) => api.compare(ids, includeEarth, includeJupiter, signal),
     enabled: ids.length >= 2,
     placeholderData: keepPreviousData,
   });
 
-  // fill in names/radius/temp for ids that came from a shared link
   useEffect(() => {
-    if (!q.data) return;
-    const metric = (key: string, id: string) => q.data!.metrics.find((m) => m.key === key)?.values.find((v) => v.bodyId === id)?.value ?? null;
-    if (picked.some((p) => p.name.startsWith("#")))
-      compareStore.replace(picked.map((p) => {
-        const b = q.data!.bodies.find((x) => x.id === String(p.id));
-        return b ? { id: p.id, name: b.name, radiusEarth: metric("radius", b.id), equilibriumTempK: metric("equilibriumTemperature", b.id) } : p;
-      }));
-  }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    const data = compareQuery.data;
+    if (!data || !picked.some((planet) => planet.name.startsWith(PLACEHOLDER_NAME_PREFIX))) return;
+    compareStore.replace(picked.map((planet) => {
+      const body = data.bodies.find((item) => item.id === String(planet.id));
+      if (!body) return planet;
+      return toPicked({
+        id: planet.id,
+        name: body.name,
+        radiusEarth: metricValue(data, "radius", body.id),
+        equilibriumTempK: metricValue(data, "equilibriumTemperature", body.id),
+      });
+    }));
+  }, [compareQuery.data]);
 
-  const toggleRef = (key: "terra" | "jupiter", on: boolean) =>
-    setSp((prev) => {
-      const n = new URLSearchParams(prev);
-      if (key === "terra") (on ? n.delete("terra") : n.set("terra", "0"));
-      else (on ? n.set("jupiter", "1") : n.delete("jupiter"));
-      return n;
+  const toggleReference = (reference: "terra" | "jupiter", enabled: boolean) =>
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (reference === "terra") {
+        if (enabled) next.delete("terra"); else next.set("terra", "0");
+      } else if (enabled) {
+        next.set("jupiter", "1");
+      } else {
+        next.delete("jupiter");
+      }
+      return next;
     }, { replace: true });
 
+  const hasEnoughPlanets = ids.length >= 2;
   return (
     <section className="page compare">
       <header className="compare-head">
@@ -77,57 +105,72 @@ export function ComparePage() {
 
       <div className="compare-picker panel">
         <ul className="picked">
-          {picked.map((p, i) => (
-            <li key={p.id} style={{ "--c": PLANET_COLORS[i] } as React.CSSProperties}>
-              <Planet id={p.id} tempK={p.equilibriumTempK} radiusEarth={p.radiusEarth} size={34} />
-              <Link to={`/planeta/${p.id}`}>{p.name}</Link>
-              <button className="dock-x" onClick={() => compareStore.remove(p.id)} aria-label={`Tirar ${p.name} da comparação`}>×</button>
+          {picked.map((planet, position) => (
+            <li key={planet.id} style={{ "--series-color": PLANET_COLORS[position] } as React.CSSProperties}>
+              <Planet id={planet.id} tempK={planet.equilibriumTempK} radiusEarth={planet.radiusEarth} size={34} />
+              <Link to={`/planeta/${planet.id}`}>{planet.name}</Link>
+              <button className="dock-x" onClick={() => compareStore.remove(planet.id)} aria-label={`Tirar ${planet.name} da comparação`}>×</button>
             </li>
           ))}
           {picked.length < MAX_COMPARE && <li className="picked-add"><PlanetPicker exclude={ids} /></li>}
         </ul>
         <div className="refs">
-          <label className="switch"><input type="checkbox" checked={includeEarth} onChange={(e) => toggleRef("terra", e.target.checked)} /><i aria-hidden="true" />Terra como referência</label>
-          <label className="switch"><input type="checkbox" checked={includeJupiter} onChange={(e) => toggleRef("jupiter", e.target.checked)} /><i aria-hidden="true" />Júpiter como referência</label>
+          <label className="switch"><input type="checkbox" checked={includeEarth} onChange={(event) => toggleReference("terra", event.target.checked)} /><i aria-hidden="true" />Terra como referência</label>
+          <label className="switch"><input type="checkbox" checked={includeJupiter} onChange={(event) => toggleReference("jupiter", event.target.checked)} /><i aria-hidden="true" />Júpiter como referência</label>
           {picked.length > 0 && <button className="link-btn" onClick={() => compareStore.clear()}>Limpar seleção</button>}
         </div>
       </div>
 
-      {ids.length < 2 && (
+      {!hasEnoughPlanets && (
         <div className="panel state-panel">
           <h3>{ids.length === 0 ? "Nenhum planeta escolhido" : "Falta um planeta"}</h3>
           <p>Busque acima ou marque “Comparar” nos cartões do <Link to="/catalogo">catálogo</Link>. A comparação aparece com pelo menos dois.</p>
         </div>
       )}
-      {ids.length >= 2 && q.isError && <ErrorPanel error={q.error} onRetry={() => q.refetch()} />}
-      {ids.length >= 2 && q.isPending && <Loading label="Alinhando as órbitas" />}
-      {ids.length >= 2 && q.data && <CompareView data={q.data} hidden={hidden} setHidden={setHidden} stale={q.isPlaceholderData} />}
+      {hasEnoughPlanets && compareQuery.isError && <ErrorPanel error={compareQuery.error} onRetry={() => compareQuery.refetch()} />}
+      {hasEnoughPlanets && compareQuery.isPending && <Loading label="Alinhando as órbitas" />}
+      {hasEnoughPlanets && compareQuery.data && (
+        <CompareView data={compareQuery.data} hidden={hidden} setHidden={setHidden} stale={compareQuery.isPlaceholderData} />
+      )}
     </section>
   );
 }
 
-function CompareView({ data, hidden, setHidden, stale }: { data: CompareResult; hidden: Set<string>; setHidden: (s: Set<string>) => void; stale: boolean }) {
+interface CompareViewProps {
+  data: CompareResult;
+  hidden: Set<string>;
+  setHidden: (hidden: Set<string>) => void;
+  stale: boolean;
+}
+
+function CompareView({ data, hidden, setHidden, stale }: CompareViewProps) {
   const series: Series[] = useMemo(() => {
-    let k = 0;
-    return data.bodies.map((b) => ({ id: b.id, name: b.name, color: b.kind === "reference" ? REF_COLORS[b.id] ?? "#ccc" : PLANET_COLORS[k++ % PLANET_COLORS.length] }));
+    let planetIndex = 0;
+    return data.bodies.map((body) => ({
+      id: body.id,
+      name: body.name,
+      color: body.kind === "reference"
+        ? REFERENCE_COLORS[body.id] ?? FALLBACK_REFERENCE_COLOR
+        : PLANET_COLORS[planetIndex++ % PLANET_COLORS.length],
+    }));
   }, [data]);
-  const toggle = (id: string) => {
-    const n = new Set(hidden);
-    if (n.has(id)) n.delete(id); else n.add(id);
-    setHidden(n);
+
+  const toggleSeries = (id: string) => {
+    const next = new Set(hidden);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setHidden(next);
   };
-  const radius = data.metrics.find((m) => m.key === "radius");
-  const temp = data.metrics.find((m) => m.key === "equilibriumTemperature");
-  const maxR = Math.max(1, ...(radius?.values.map((v) => v.value ?? 0) ?? [1]));
+
+  const largestRadius = Math.max(1, ...data.bodies.map((body) => metricValue(data, "radius", body.id) ?? 0));
 
   return (
     <div className={`compare-body ${stale ? "is-stale" : ""}`}>
       <div className="compare-top">
         <div className="panel radar-panel">
           <div className="legend" role="group" aria-label="Mostrar ou esconder corpos no gráfico">
-            {series.map((s) => (
-              <button key={s.id} aria-pressed={!hidden.has(s.id)} onClick={() => toggle(s.id)} style={{ "--c": s.color } as React.CSSProperties}>
-                <i aria-hidden="true" />{s.name}
+            {series.map((item) => (
+              <button key={item.id} aria-pressed={!hidden.has(item.id)} onClick={() => toggleSeries(item.id)} style={{ "--series-color": item.color } as React.CSSProperties}>
+                <i aria-hidden="true" />{item.name}
               </button>
             ))}
           </div>
@@ -136,19 +179,19 @@ function CompareView({ data, hidden, setHidden, stale }: { data: CompareResult; 
         <div className="panel sizes">
           <h2 className="display display--xs">Tamanhos em escala</h2>
           <div className="sizes-row">
-            {data.bodies.map((b) => {
-              const r = radius?.values.find((v) => v.bodyId === b.id)?.value ?? null;
-              const t = temp?.values.find((v) => v.bodyId === b.id)?.value ?? null;
-              const px = r === null ? 0 : Math.max(5, (r / maxR) * 150);
+            {data.bodies.map((body) => {
+              const radiusEarth = metricValue(data, "radius", body.id);
+              const tempK = metricValue(data, "equilibriumTemperature", body.id);
+              const diameterPx = radiusEarth === null ? 0 : Math.max(5, (radiusEarth / largestRadius) * 150);
               return (
-                <figure key={b.id}>
+                <figure key={body.id}>
                   <div className="sizes-slot">
-                    {r === null ? <div className="lineup-unknown" style={{ width: 54, height: 54 }}>?</div>
-                      : b.id === "earth" ? <div className="lineup-body lineup-earth" style={{ width: px, height: px }} />
-                      : b.id === "jupiter" ? <div className="lineup-body lineup-jupiter" style={{ width: px, height: px }} />
-                      : <Planet id={Number(b.id)} tempK={t} radiusEarth={r} size={px} />}
+                    {radiusEarth === null ? <div className="lineup-unknown" style={{ width: 54, height: 54 }}>?</div>
+                      : body.id === "earth" ? <div className="lineup-body lineup-earth" style={{ width: diameterPx, height: diameterPx }} />
+                      : body.id === "jupiter" ? <div className="lineup-body lineup-jupiter" style={{ width: diameterPx, height: diameterPx }} />
+                      : <Planet id={Number(body.id)} tempK={tempK} radiusEarth={radiusEarth} size={diameterPx} />}
                   </div>
-                  <figcaption>{b.name}<small>{r === null ? "raio desconhecido" : `${num(r)} R⊕`}</small></figcaption>
+                  <figcaption>{body.name}<small>{radiusEarth === null ? "raio desconhecido" : `${num(radiusEarth)} R⊕`}</small></figcaption>
                 </figure>
               );
             })}
@@ -163,18 +206,20 @@ function CompareView({ data, hidden, setHidden, stale }: { data: CompareResult; 
 function PlanetPicker({ exclude }: { exclude: number[] }) {
   const [term, setTerm] = useState("");
   const [open, setOpen] = useState(false);
-  const debounced = useDebounced(term.trim(), 250);
-  const q = useQuery({
-    queryKey: ["picker", debounced],
-    queryFn: ({ signal }) => api.search(new URLSearchParams({ search: debounced, pageSize: "8", sortBy: "habitability", sortDir: "desc" }), signal),
+  const debouncedTerm = useDebounced(term.trim(), 250);
+  const pickerQuery = useQuery({
+    queryKey: ["picker", debouncedTerm],
+    queryFn: ({ signal }) =>
+      api.search(new URLSearchParams({ search: debouncedTerm, pageSize: "8", sortBy: "habitability", sortDir: "desc" }), signal),
     enabled: open,
   });
-  const items = (q.data?.items ?? []).filter((p) => !exclude.includes(p.id));
+  const options = (pickerQuery.data?.items ?? []).filter((planet) => !exclude.includes(planet.id));
+
   return (
-    <div className="picker" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+    <div className="picker" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
       <input
         value={term}
-        onChange={(e) => { setTerm(e.target.value); setOpen(true); }}
+        onChange={(event) => { setTerm(event.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
         placeholder="Adicionar planeta"
         aria-label="Buscar planeta para adicionar"
@@ -184,16 +229,16 @@ function PlanetPicker({ exclude }: { exclude: number[] }) {
       />
       {open && (
         <ul id="picker-list" role="listbox" className="picker-list">
-          {items.map((p) => (
-            <li key={p.id} role="option" aria-selected="false">
-              <button onClick={() => { compareStore.toggle({ id: p.id, name: p.name, radiusEarth: p.radiusEarth, equilibriumTempK: p.equilibriumTempK }); setTerm(""); }}>
-                <Planet id={p.id} tempK={p.equilibriumTempK} radiusEarth={p.radiusEarth} size={20} />
-                {p.name}<small>{p.hostStar}</small>
+          {options.map((planet) => (
+            <li key={planet.id} role="option" aria-selected="false">
+              <button onClick={() => { compareStore.toggle(toPicked(planet)); setTerm(""); }}>
+                <Planet id={planet.id} tempK={planet.equilibriumTempK} radiusEarth={planet.radiusEarth} size={20} />
+                {planet.name}<small>{planet.hostStar}</small>
               </button>
             </li>
           ))}
-          {q.data && items.length === 0 && <li className="picker-empty">Nenhum planeta com esse nome</li>}
-          {q.isPending && <li className="picker-empty">Buscando…</li>}
+          {pickerQuery.data && options.length === 0 && <li className="picker-empty">Nenhum planeta com esse nome</li>}
+          {pickerQuery.isPending && <li className="picker-empty">Buscando…</li>}
         </ul>
       )}
     </div>

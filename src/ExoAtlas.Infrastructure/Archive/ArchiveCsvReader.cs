@@ -4,58 +4,78 @@ using System.Text;
 
 namespace ExoAtlas.Infrastructure.Archive;
 
-/// <summary>
-/// Streams archive CSV rows one by one (constant memory, works for a network response or a large local file).
-/// Unknown/empty/unparseable values become null instead of failing the row.
-/// </summary>
 public static class ArchiveCsvReader
 {
-    public static async IAsyncEnumerable<ArchivePlanetRow> ReadAsync(Stream stream, [EnumeratorCancellation] CancellationToken ct = default)
+    private const int BufferSize = 64 * 1024;
+
+    public static async IAsyncEnumerable<ArchivePlanetRow> ReadAsync(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 64 * 1024);
-        var csv = new CsvLineReader(reader);
-        var header = await csv.ReadRecordAsync(ct);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: BufferSize);
+        var csv = new CsvRecordReader(reader);
+
+        var header = await csv.ReadRecordAsync(cancellationToken);
         if (header is null) yield break;
-        var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < header.Count; i++) index.TryAdd(header[i].Trim(), i);
 
-        while (await csv.ReadRecordAsync(ct) is { } f)
+        var columnIndexes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var columnIndex = 0; columnIndex < header.Count; columnIndex++)
+            columnIndexes.TryAdd(header[columnIndex].Trim(), columnIndex);
+
+        while (await csv.ReadRecordAsync(cancellationToken) is { } fields)
         {
-            string? S(string col) => index.TryGetValue(col, out var i) && i < f.Count && !string.IsNullOrWhiteSpace(f[i]) ? f[i].Trim() : null;
-            double? D(string col) => double.TryParse(S(col), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d) ? d : null;
-            int? I(string col) => int.TryParse(S(col), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : null;
-            DateTimeOffset? T(string col) => DateTimeOffset.TryParse(S(col), CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t) ? t : null;
-
+            var record = new ArchiveRecord(columnIndexes, fields);
             yield return new ArchivePlanetRow
             {
-                PlanetName = S("pl_name"),
-                HostName = S("hostname"),
-                DiscoveryMethod = S("discoverymethod"),
-                DiscoveryYear = I("disc_year"),
-                DiscoveryFacility = S("disc_facility"),
-                OrbitalPeriodDays = D("pl_orbper"),
-                SemiMajorAxisAu = D("pl_orbsmax"),
-                Eccentricity = D("pl_orbeccen"),
-                RadiusEarth = D("pl_rade"),
-                RadiusJupiter = D("pl_radj"),
-                MassEarth = D("pl_bmasse"),
-                MassJupiter = D("pl_bmassj"),
-                EquilibriumTempK = D("pl_eqt"),
-                InsolationEarth = D("pl_insol"),
-                SpectralType = S("st_spectype"),
-                StellarTeffK = D("st_teff"),
-                StellarRadiusSun = D("st_rad"),
-                StellarMassSun = D("st_mass"),
-                StellarLogLuminosity = D("st_lum"),
-                StellarMetallicity = D("st_met"),
-                DistanceParsecs = D("sy_dist"),
-                RightAscensionDeg = D("ra"),
-                DeclinationDeg = D("dec"),
-                StarsInSystem = I("sy_snum"),
-                PlanetsInSystem = I("sy_pnum"),
-                RowUpdatedAt = T("rowupdate"),
+                PlanetName = record.Text("pl_name"),
+                HostName = record.Text("hostname"),
+                DiscoveryMethod = record.Text("discoverymethod"),
+                DiscoveryYear = record.Integer("disc_year"),
+                DiscoveryFacility = record.Text("disc_facility"),
+                OrbitalPeriodDays = record.Number("pl_orbper"),
+                SemiMajorAxisAu = record.Number("pl_orbsmax"),
+                Eccentricity = record.Number("pl_orbeccen"),
+                RadiusEarth = record.Number("pl_rade"),
+                RadiusJupiter = record.Number("pl_radj"),
+                MassEarth = record.Number("pl_bmasse"),
+                MassJupiter = record.Number("pl_bmassj"),
+                EquilibriumTempK = record.Number("pl_eqt"),
+                InsolationEarth = record.Number("pl_insol"),
+                SpectralType = record.Text("st_spectype"),
+                StellarTeffK = record.Number("st_teff"),
+                StellarRadiusSun = record.Number("st_rad"),
+                StellarMassSun = record.Number("st_mass"),
+                StellarLogLuminosity = record.Number("st_lum"),
+                StellarMetallicity = record.Number("st_met"),
+                DistanceParsecs = record.Number("sy_dist"),
+                RightAscensionDeg = record.Number("ra"),
+                DeclinationDeg = record.Number("dec"),
+                StarsInSystem = record.Integer("sy_snum"),
+                PlanetsInSystem = record.Integer("sy_pnum"),
+                RowUpdatedAt = record.Timestamp("rowupdate"),
             };
         }
+    }
+
+    private readonly record struct ArchiveRecord(Dictionary<string, int> ColumnIndexes, List<string> Fields)
+    {
+        public string? Text(string column) =>
+            ColumnIndexes.TryGetValue(column, out var columnIndex)
+            && columnIndex < Fields.Count
+            && !string.IsNullOrWhiteSpace(Fields[columnIndex])
+                ? Fields[columnIndex].Trim()
+                : null;
+
+        public double? Number(string column) =>
+            double.TryParse(Text(column), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
+                ? number
+                : null;
+
+        public int? Integer(string column) =>
+            int.TryParse(Text(column), NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ? integer : null;
+
+        public DateTimeOffset? Timestamp(string column) =>
+            DateTimeOffset.TryParse(Text(column), CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var timestamp)
+                ? timestamp
+                : null;
     }
 }

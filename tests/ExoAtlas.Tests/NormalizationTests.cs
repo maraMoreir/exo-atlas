@@ -9,51 +9,50 @@ public class NormalizationTests
     [Fact]
     public void Jupiter_units_are_converted_and_flagged_as_derived()
     {
-        var p = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusJupiter = 1, MassJupiter = 2 })!;
-        Assert.Equal(Units.EarthRadiiPerJupiterRadius, p.Measurements.RadiusEarth);
-        Assert.Equal(2 * Units.EarthMassesPerJupiterMass, p.Measurements.MassEarth);
-        Assert.Contains("radius", p.DerivedFields);
-        Assert.Contains("mass", p.DerivedFields);
+        var planet = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusJupiter = 1, MassJupiter = 2 })!;
+        Assert.Equal(Units.EarthRadiiPerJupiterRadius, planet.Measurements.RadiusEarth);
+        Assert.Equal(2 * Units.EarthMassesPerJupiterMass, planet.Measurements.MassEarth);
+        Assert.Contains("radius", planet.DerivedFields);
+        Assert.Contains("mass", planet.DerivedFields);
     }
 
     [Fact]
     public void Earth_units_win_over_jupiter_units()
     {
-        var p = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusEarth = 1.5, RadiusJupiter = 9 })!;
-        Assert.Equal(1.5, p.Measurements.RadiusEarth);
-        Assert.DoesNotContain("radius", p.DerivedFields);
+        var planet = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusEarth = 1.5, RadiusJupiter = 9 })!;
+        Assert.Equal(1.5, planet.Measurements.RadiusEarth);
+        Assert.DoesNotContain("radius", planet.DerivedFields);
     }
 
     [Fact]
     public void Log_luminosity_becomes_linear_and_fills_insolation()
     {
-        var p = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", StellarLogLuminosity = 0, SemiMajorAxisAu = 2 })!;
-        Assert.Equal(1, p.Star.LuminositySun);
-        Assert.Equal(0.25, p.Measurements.InsolationEarth);
-        Assert.Contains("insolation", p.DerivedFields);
+        var planet = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", StellarLogLuminosity = 0, SemiMajorAxisAu = 2 })!;
+        Assert.Equal(1, planet.Star.LuminositySun);
+        Assert.Equal(0.25, planet.Measurements.InsolationEarth);
+        Assert.Contains("insolation", planet.DerivedFields);
     }
 
     [Fact]
     public void Semi_major_axis_and_temperature_are_derived_from_stellar_parameters()
     {
-        // Sun-like star, 1-year orbit → a ≈ 1 AU, Teq ≈ 255 K with Earth albedo.
-        var p = PlanetNormalizer.Normalize(new ArchivePlanetRow
+        var planet = PlanetNormalizer.Normalize(new ArchivePlanetRow
         {
             PlanetName = "X b", HostName = "X", OrbitalPeriodDays = 365.25, StellarMassSun = 1, StellarRadiusSun = 1, StellarTeffK = 5772,
         })!;
-        Assert.Equal(1.0, p.Measurements.SemiMajorAxisAu!.Value, 3);
-        Assert.InRange(p.Measurements.EquilibriumTempK!.Value, 250, 260);
-        Assert.Contains("semiMajorAxis", p.DerivedFields);
-        Assert.Contains("equilibriumTemperature", p.DerivedFields);
+        Assert.Equal(1.0, planet.Measurements.SemiMajorAxisAu!.Value, 3);
+        Assert.InRange(planet.Measurements.EquilibriumTempK!.Value, 250, 260);
+        Assert.Contains("semiMajorAxis", planet.DerivedFields);
+        Assert.Contains("equilibriumTemperature", planet.DerivedFields);
     }
 
     [Fact]
     public void Invalid_values_become_null()
     {
-        var p = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusEarth = -1, Eccentricity = 1.5, DistanceParsecs = 0 })!;
-        Assert.Null(p.Measurements.RadiusEarth);
-        Assert.Null(p.Measurements.Eccentricity);
-        Assert.Null(p.Measurements.DistanceParsecs);
+        var planet = PlanetNormalizer.Normalize(new ArchivePlanetRow { PlanetName = "X b", HostName = "X", RadiusEarth = -1, Eccentricity = 1.5, DistanceParsecs = 0 })!;
+        Assert.Null(planet.Measurements.RadiusEarth);
+        Assert.Null(planet.Measurements.Eccentricity);
+        Assert.Null(planet.Measurements.DistanceParsecs);
     }
 
     [Fact]
@@ -74,8 +73,8 @@ public class NormalizationTests
             line",abc,2.0,
             """;
         var rows = new List<ArchivePlanetRow>();
-        await foreach (var r in ArchiveCsvReader.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(csv))))
-            rows.Add(r);
+        await foreach (var row in ArchiveCsvReader.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(csv))))
+            rows.Add(row);
 
         Assert.Equal(2, rows.Count);
         Assert.Equal("Foo, b", rows[0].PlanetName);
@@ -84,17 +83,16 @@ public class NormalizationTests
         Assert.Null(rows[0].MassEarth);
         Assert.Equal(new DateTimeOffset(2024, 2, 3, 0, 0, 0, TimeSpan.Zero), rows[0].RowUpdatedAt);
         Assert.Equal("multi\nline", rows[1].DiscoveryFacility);
-        Assert.Null(rows[1].RadiusEarth); // "abc" is not a number → null, row kept
+        Assert.Null(rows[1].RadiusEarth);
         Assert.Equal(2.0, rows[1].MassEarth);
     }
 
     [Fact]
     public void Tap_query_is_a_full_refresh_without_rowupdate()
     {
-        // pscomppars has no rowupdate column (the archive answers ORA-00904 if it is requested).
-        var q = NasaExoplanetArchiveClient.BuildQuery("pscomppars", new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero));
-        Assert.StartsWith("select pl_name,hostname,", q);
-        Assert.EndsWith("from pscomppars order by pl_name", q);
-        Assert.DoesNotContain("rowupdate", q);
+        var query = NasaExoplanetArchiveClient.BuildQuery("pscomppars");
+        Assert.StartsWith("select pl_name,hostname,", query);
+        Assert.EndsWith("from pscomppars order by pl_name", query);
+        Assert.DoesNotContain("rowupdate", query);
     }
 }

@@ -3,20 +3,17 @@ using ExoAtlas.Infrastructure.Persistence;
 using ExoAtlas.Worker;
 using Serilog;
 
-// Usage:
-//   dotnet run                                    -> scheduler (full import first, then incremental every Import:Interval)
-//   dotnet run -- --once                          -> single run, then exit
-//   dotnet run -- --once --Import:SourceFile=x.csv -> batch import from a downloaded archive CSV
-var runOnce = args.Contains("--once");
-var hostArgs = args.Where(a => a != "--once").ToArray();
+const string RunOnceFlag = "--once";
+var runOnce = args.Contains(RunOnceFlag);
+var hostArgs = args.Where(argument => argument != RunOnceFlag).ToArray();
 
 Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger();
 try
 {
     var builder = Host.CreateApplicationBuilder(hostArgs);
-    builder.Services.AddSerilog((sp, lc) => lc
+    builder.Services.AddSerilog((serviceProvider, loggerConfiguration) => loggerConfiguration
         .ReadFrom.Configuration(builder.Configuration)
-        .ReadFrom.Services(sp)
+        .ReadFrom.Services(serviceProvider)
         .Enrich.FromLogContext()
         .Enrich.WithProperty("Application", "ExoAtlas.Worker"));
 
@@ -29,9 +26,9 @@ try
     await DatabaseInitializer.InitializeAsync(host.Services);
     await host.RunAsync();
 }
-catch (Exception ex) when (ex is not HostAbortedException)
+catch (Exception exception) when (exception is not HostAbortedException)
 {
-    Log.Fatal(ex, "ExoAtlas worker terminated unexpectedly");
+    Log.Fatal(exception, "ExoAtlas worker terminated unexpectedly");
     throw;
 }
 finally

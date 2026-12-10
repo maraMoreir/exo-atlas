@@ -8,7 +8,6 @@ public enum SortDirection { Asc, Desc }
 
 public enum DistanceUnit { LightYears, Parsecs }
 
-/// <summary>Validated search criteria for the exoplanet list. All ranges are inclusive; nulls are open bounds.</summary>
 public sealed record ExoplanetSearchQuery
 {
     public const int MaxPageSize = 100;
@@ -41,24 +40,41 @@ public sealed record ExoplanetSearchQuery
     public IReadOnlyList<HabitabilityClass> HabitabilityClasses { get; init; } = [];
     public IReadOnlyList<string> SpectralClasses { get; init; } = [];
 
-    /// <summary>Stable, canonical representation used as a cache key.</summary>
     public string ToCacheKey()
     {
-        var sb = new StringBuilder();
-        void Add(string k, object? v)
+        var builder = new StringBuilder();
+        void Append(string name, object? value)
         {
-            if (v is null) return;
-            sb.Append(k).Append('=').Append(Convert.ToString(v, CultureInfo.InvariantCulture)).Append(';');
+            if (value is null) return;
+            builder.Append(name).Append('=').Append(Convert.ToString(value, CultureInfo.InvariantCulture)).Append(';');
         }
-        Add("p", Page); Add("ps", PageSize); Add("sb", SortBy.ToLowerInvariant()); Add("sd", SortDir);
-        Add("q", Search?.Trim().ToLowerInvariant());
-        Add("r0", MinRadius); Add("r1", MaxRadius); Add("m0", MinMass); Add("m1", MaxMass);
-        Add("o0", MinPeriod); Add("o1", MaxPeriod); Add("t0", MinTemperature); Add("t1", MaxTemperature);
-        Add("d0", MinDistance); Add("d1", MaxDistance); Add("du", DistanceUnit);
-        Add("h0", MinHabitability); Add("h1", MaxHabitability); Add("y0", MinDiscoveryYear); Add("y1", MaxDiscoveryYear);
-        if (DiscoveryMethods.Count > 0) Add("dm", string.Join('|', DiscoveryMethods.Select(x => x.ToLowerInvariant()).Order()));
-        if (HabitabilityClasses.Count > 0) Add("hc", string.Join('|', HabitabilityClasses.Order()));
-        if (SpectralClasses.Count > 0) Add("sc", string.Join('|', SpectralClasses.Select(x => x.ToUpperInvariant()).Order()));
-        return sb.ToString();
+
+        Append("page", Page);
+        Append("pageSize", PageSize);
+        Append("sortBy", SortBy.ToLowerInvariant());
+        Append("sortDir", SortDir);
+        Append("search", Search?.Trim().ToLowerInvariant());
+        Append("minRadius", MinRadius);
+        Append("maxRadius", MaxRadius);
+        Append("minMass", MinMass);
+        Append("maxMass", MaxMass);
+        Append("minPeriod", MinPeriod);
+        Append("maxPeriod", MaxPeriod);
+        Append("minTemperature", MinTemperature);
+        Append("maxTemperature", MaxTemperature);
+        Append("minDistance", MinDistance);
+        Append("maxDistance", MaxDistance);
+        Append("distanceUnit", DistanceUnit);
+        Append("minHabitability", MinHabitability);
+        Append("maxHabitability", MaxHabitability);
+        Append("minDiscoveryYear", MinDiscoveryYear);
+        Append("maxDiscoveryYear", MaxDiscoveryYear);
+        if (DiscoveryMethods.Count > 0)
+            Append("discoveryMethods", string.Join('|', DiscoveryMethods.Select(method => method.ToLowerInvariant()).Order()));
+        if (HabitabilityClasses.Count > 0)
+            Append("habitabilityClasses", string.Join('|', HabitabilityClasses.Order()));
+        if (SpectralClasses.Count > 0)
+            Append("spectralClasses", string.Join('|', SpectralClasses.Select(spectralClass => spectralClass.ToUpperInvariant()).Order()));
+        return builder.ToString();
     }
 }

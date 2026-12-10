@@ -24,22 +24,22 @@ export function PlanetTable({ items }: { items: ExoplanetListItem[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((p) => (
-            <tr key={p.id}>
+          {items.map((planet) => (
+            <tr key={planet.id}>
               <th scope="row">
-                <Link to={`/planeta/${p.id}`} className="ptable-name">
-                  <Planet id={p.id} tempK={p.equilibriumTempK} radiusEarth={p.radiusEarth} massEarth={p.massEarth} size={22} />
-                  <span>{p.name}<small>{p.hostStar}{p.spectralType ? `, ${p.spectralType}` : ""}</small></span>
+                <Link to={`/planeta/${planet.id}`} className="ptable-name">
+                  <Planet id={planet.id} tempK={planet.equilibriumTempK} radiusEarth={planet.radiusEarth} massEarth={planet.massEarth} size={22} />
+                  <span>{planet.name}<small>{planet.hostStar}{planet.spectralType ? `, ${planet.spectralType}` : ""}</small></span>
                 </Link>
               </th>
-              <td><HabBadge cls={p.habitabilityClass} score={p.habitabilityScore} /></td>
-              <td className="r">{num(p.radiusEarth)}</td>
-              <td className="r">{num(p.massEarth)}</td>
-              <td className="r">{num(p.equilibriumTempK, 0)}</td>
-              <td className="r">{num(p.orbitalPeriodDays)}</td>
-              <td className="r">{num(p.distanceLightYears)}</td>
-              <td>{methodLabel(p.discoveryMethod)}{p.discoveryYear ? `, ${p.discoveryYear}` : ""}</td>
-              <td><CompareToggle compact planet={{ id: p.id, name: p.name, radiusEarth: p.radiusEarth, equilibriumTempK: p.equilibriumTempK }} /></td>
+              <td><HabBadge cls={planet.habitabilityClass} score={planet.habitabilityScore} /></td>
+              <td className="r">{num(planet.radiusEarth)}</td>
+              <td className="r">{num(planet.massEarth)}</td>
+              <td className="r">{num(planet.equilibriumTempK, 0)}</td>
+              <td className="r">{num(planet.orbitalPeriodDays)}</td>
+              <td className="r">{num(planet.distanceLightYears)}</td>
+              <td>{methodLabel(planet.discoveryMethod)}{planet.discoveryYear ? `, ${planet.discoveryYear}` : ""}</td>
+              <td><CompareToggle compact planet={{ id: planet.id, name: planet.name, radiusEarth: planet.radiusEarth, equilibriumTempK: planet.equilibriumTempK }} /></td>
             </tr>
           ))}
         </tbody>

@@ -1,9 +1,7 @@
-// Mirrors src/ExoAtlas.Infrastructure/Queries/Dtos.cs (JSON camelCase, enums as strings, nulls = unknown).
-
 export type HabitabilityClass = "High" | "Moderate" | "Low" | "InsufficientData";
 
-export interface PagedResult<T> {
-  items: T[];
+export interface PagedResult<TItem> {
+  items: TItem[];
   page: number;
   pageSize: number;
   totalCount: number;
@@ -71,7 +69,7 @@ export interface Habitability {
   class: HabitabilityClass;
   label: string;
   temperatureComponent: number | null;
-  energyComponent: number | null;
+  insolationComponent: number | null;
   sizeComponent: number | null;
   missingFields: string[];
 }
