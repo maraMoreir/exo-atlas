@@ -201,10 +201,3 @@ Não é uma probabilidade científica de habitabilidade.
   a API para de servir dados antigos sem precisar de invalidação entre processos. Para escalar horizontalmente, registre um `IDistributedCache` (ex.: Redis) e o HybridCache passa a usá-lo como L2.
 - **Serilog** em JSON compacto: logs de requisição (`RequestPath`, `QueryString`, `StatusCode`, `Elapsed`), e no worker
   `ImportRunId`/`ImportKind` em escopo, contagem por lote, linhas rejeitadas e falhas parciais de mídia por tópico.
-
-## Decisões e limitações do MVP
-
-- Banco padrão SQLite (zero configuração); PostgreSQL suportado por configuração. O schema é criado com `EnsureCreated`;
-  para produção, trocar por migrations do EF Core.
-- A filtragem de texto usa `lower(...) LIKE`, suficiente para o volume do arquivo (~6 mil planetas). Em PostgreSQL, um índice trigram melhora a busca.
-- O teste ponta a ponta contra as APIs reais da NASA não roda no CI (depende de rede); os clientes são testados com dublês.
