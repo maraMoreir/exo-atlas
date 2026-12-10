@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -19,7 +18,7 @@ public sealed class NasaExoplanetArchiveClient(HttpClient http, IOptions<Exoplan
     {
         var adql = BuildQuery(options.Value.Table, updatedSince);
         var url = $"TAP/sync?query={Uri.EscapeDataString(adql)}&format=csv";
-        logger.LogInformation("Requesting exoplanet archive {Table} {UpdatedSince}", options.Value.Table, updatedSince);
+        logger.LogInformation("Requesting exoplanet archive {Table} (full refresh)", options.Value.Table);
 
         using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
@@ -28,13 +27,12 @@ public sealed class NasaExoplanetArchiveClient(HttpClient http, IOptions<Exoplan
             yield return row;
     }
 
-    public static string BuildQuery(string table, DateTimeOffset? updatedSince)
-    {
-        var sql = $"select {string.Join(',', ArchivePlanetRow.Columns)} from {table}";
-        if (updatedSince is { } since)
-            sql += $" where rowupdate > to_date('{since.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}','yyyy-mm-dd')";
-        return sql + " order by pl_name";
-    }
+    /// <summary>
+    /// The composite table (pscomppars) has no row-update column, so every TAP run is a full refresh
+    /// (~6.5k rows, a few seconds) and the importer upserts. <paramref name="updatedSince"/> is ignored here.
+    /// </summary>
+    public static string BuildQuery(string table, DateTimeOffset? updatedSince) =>
+        $"select {string.Join(',', ArchivePlanetRow.Columns)} from {table} order by pl_name";
 }
 
 /// <summary>Batch import from a CSV previously downloaded from the archive (same columns).</summary>

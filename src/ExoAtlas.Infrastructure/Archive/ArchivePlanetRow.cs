@@ -28,13 +28,13 @@ public sealed record ArchivePlanetRow
     public double? DeclinationDeg { get; init; }      // dec
     public int? StarsInSystem { get; init; }          // sy_snum
     public int? PlanetsInSystem { get; init; }        // sy_pnum
-    public DateTimeOffset? RowUpdatedAt { get; init; }// rowupdate
+    public DateTimeOffset? RowUpdatedAt { get; init; }// rowupdate (only in local CSV exports; pscomppars has no such column)
 
     public static readonly string[] Columns =
     [
         "pl_name", "hostname", "discoverymethod", "disc_year", "disc_facility",
         "pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_rade", "pl_radj", "pl_bmasse", "pl_bmassj",
         "pl_eqt", "pl_insol", "st_spectype", "st_teff", "st_rad", "st_mass", "st_lum", "st_met",
-        "sy_dist", "ra", "dec", "sy_snum", "sy_pnum", "rowupdate",
+        "sy_dist", "ra", "dec", "sy_snum", "sy_pnum",
     ];
 }

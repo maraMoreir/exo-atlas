@@ -7,6 +7,9 @@ habitabilidade e comparação com a Terra e Júpiter.
 Stack: **.NET 11 / C# 15**, ASP.NET Core Minimal APIs, EF Core 11 (SQLite por padrão, PostgreSQL por configuração),
 HybridCache, Serilog (JSON estruturado), Microsoft.Extensions.Http.Resilience (Polly), xUnit.
 
+Frontend: **React 19 + Vite + TypeScript** em `web/`, com um buraco negro simulado em WebGL na abertura,
+catálogo com filtros, ficha do planeta e comparação com gráficos (veja [Frontend](#frontend)).
+
 ## Estrutura
 
 ```
@@ -17,7 +20,9 @@ src/
                            consultas com filtros/ordenação dinâmica, cache
   ExoAtlas.Api             Minimal APIs (/api/v1/exoplanets…)
   ExoAtlas.Worker          Job de importação/enriquecimento (agendado ou execução única)
-tests/ExoAtlas.Tests       50 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
+web/                     Frontend React (catálogo, ficha do planeta, comparação)
+tests/ExoAtlas.Tests       54 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
+Dockerfile, render.yaml    Imagem da API e Blueprint do Render (deploy gratuito, veja [Deploy](#deploy-gratuito))
 data/sample-exoplanets.csv Amostra com 13 planetas (valores APROXIMADOS, só para desenvolvimento/testes)
 ```
 
@@ -28,10 +33,10 @@ Pré-requisito: SDK do .NET 11.
 ```bash
 dotnet test
 
-# 1) Importar: dados reais do NASA Exoplanet Archive (completo na 1ª vez, incremental depois)
+# 1) Importar: dados reais do NASA Exoplanet Archive (~6,5 mil planetas, poucos segundos)
 dotnet run --project src/ExoAtlas.Worker -- --once
 #    ou a amostra local, sem rede:
-dotnet run --project src/ExoAtlas.Worker -- --once --Import:SourceFile=../../data/sample-exoplanets.csv
+dotnet run --project src/ExoAtlas.Worker -- --once --Import:SourceFile=data/sample-exoplanets.csv
 #    sem --once o worker fica rodando e reimporta a cada Import:Interval (padrão 24h)
 
 # 2) API
@@ -39,7 +44,92 @@ dotnet run --project src/ExoAtlas.Api
 ```
 
 Os dois processos compartilham `data/exoatlas.db` (SQLite em modo WAL, leitura não bloqueia a escrita do worker).
+Caminhos relativos do SQLite são resolvidos a partir da raiz do repositório (pasta do `ExoAtlas.slnx`), então tanto faz rodar da raiz ou da pasta do projeto.
 Para PostgreSQL: `Database:Provider=Postgres` e `ConnectionStrings:ExoAtlas=Host=…;Database=exoatlas;…`.
+
+## Frontend
+
+Fica em `web/`. Pré-requisito: **Node.js 22.12 ou mais novo** (exigência do Vite 8). O `npm install` pode avisar `EBADENGINE` para o
+React Router 8, que declara Node 22.22+ por causa da renderização no servidor; aqui ele roda só no navegador, então o aviso pode ser ignorado.
+
+```bash
+# com a API rodando (por padrão em http://localhost:5080)
+cd web
+npm install
+npm run dev          # abre em http://localhost:5173
+```
+
+Em desenvolvimento o Vite repassa `/api/*` para a API, então navegador e API parecem a mesma origem e não é preciso CORS.
+Se a API estiver em outra porta (por exemplo 5008, a do `launchSettings.json`), aponte o proxy para ela:
+
+```bash
+EXOATLAS_API_URL=http://localhost:5008 npm run dev          # bash
+$env:EXOATLAS_API_URL="http://localhost:5008"; npm run dev  # PowerShell
+```
+
+`npm run build` faz a checagem de tipos e gera `web/dist/` (arquivos estáticos). Para servir o frontend num domínio
+diferente do da API, defina `VITE_API_BASE` no build com a URL da API (um host sem `https://` também serve) e libere a
+origem do site em `Cors:AllowedOrigins` na API (`*` ou uma lista separada por vírgulas; vazio desliga o CORS).
+
+### Telas
+
+![Abertura com o buraco negro](docs/screenshots/home.jpg)
+
+| Catálogo | Ficha do planeta | Comparação |
+|---|---|---|
+| ![Catálogo](docs/screenshots/catalog.jpg) | ![Ficha](docs/screenshots/planet.jpg) | ![Comparação](docs/screenshots/cmp.jpg) |
+
+| Rota | O que mostra |
+|---|---|
+| `/` | Abertura com buraco negro de Schwarzschild renderizado em tempo real (shader WebGL com curvatura da luz, disco de acreção com efeito Doppler e faixa galáctica), total de planetas, busca, atalhos e os 6 candidatos mais promissores |
+| `/catalogo` | Todos os filtros da API (habitabilidade, classe espectral, faixas de raio, massa, temperatura, período, distância, índice e ano, método de descoberta), busca, ordenação, tamanho de página, paginação e visualização em cartões ou tabela. O estado fica na URL, então dá para compartilhar uma busca |
+| `/planeta/:id` | Medições (com selo de "estimado" nos campos derivados), índice de habitabilidade com os três componentes e campos ausentes, diagrama do sistema com zona habitável e órbita da Terra, tamanho ao lado da Terra e de Júpiter, estrela hospedeira com a cor real da temperatura e galeria de imagens da NASA |
+| `/comparar?ids=…` | 2 a 4 planetas, com Terra e Júpiter opcionais: radar da matriz normalizada, tamanhos em escala e barras por métrica com valor bruto e razão com a Terra |
+
+Cada planeta é desenhado de forma procedural a partir dos próprios dados (cor pela temperatura de equilíbrio, faixas
+para gigantes, tamanho pelo raio), já que nenhum exoplaneta tem foto real. A seleção para comparar fica numa barra
+flutuante e é guardada no navegador. A animação respeita `prefers-reduced-motion`, pausa fora da tela e reduz a
+resolução sozinha em GPUs lentas; sem WebGL, aparece uma versão estática.
+
+Estrutura: `src/api` (cliente e tipos espelhando os DTOs), `src/pages` (uma por rota), `src/components`
+(BlackHole, Planet, FilterPanel, RadarChart, OrbitDiagram…), `src/lib` (formatação, filtros, aparência dos planetas, seleção) e `src/styles/app.css`.
+
+## Deploy gratuito
+
+O projeto sobe de graça no [Render](https://render.com) com o Blueprint `render.yaml`, que cria dois serviços:
+
+| Serviço | O que é | Plano |
+|---|---|---|
+| `exoatlas-api` | API .NET em Docker (`Dockerfile`) | Free: dorme após ~15 min sem acesso e acorda em cerca de 1 minuto na próxima visita |
+| `exoatlas-web` | Frontend React como site estático | Grátis, sempre no ar, servido por CDN |
+
+Passo a passo (uma vez só):
+
+1. Entre em [dashboard.render.com](https://dashboard.render.com) com a conta do GitHub e autorize o acesso ao repositório `exo-atlas`.
+2. **New > Blueprint**, escolha o repositório e a branch `main` e confirme. O Render lê o `render.yaml` e cria os dois serviços sem pedir cartão.
+3. Espere os dois builds terminarem (a API leva alguns minutos no primeiro). O site fica em `https://exoatlas-web.onrender.com`
+   (ou com um sufixo, se o nome já estiver em uso) e a API em `https://exoatlas-api.onrender.com`.
+
+Depois disso, cada push na `main` refaz só o serviço afetado (`buildFilter`): mudanças em `web/` publicam o site, mudanças em `src/` publicam a API.
+
+Como funciona:
+
+- **Dados**: a importação do NASA Exoplanet Archive roda durante o build da imagem (`dotnet ExoAtlas.Worker.dll --once`), então
+  a API já nasce com os ~6,5 mil planetas e responde logo que acorda. O SQLite fica dentro do contêiner, só para leitura na prática.
+  Se a NASA estiver fora do ar no build, a imagem sai sem dados e o contêiner importa ao iniciar (`deploy/docker-entrypoint.sh`).
+  O worker em modo `--once` sai com código 1 quando a importação falha.
+- **Atualizar os dados**: no serviço `exoatlas-api`, **Manual Deploy > Clear build cache & deploy** baixa o catálogo de novo.
+- **Endereço da API no site**: o `render.yaml` passa o host da API para o build do frontend em `VITE_API_BASE`. A API libera CORS
+  com `Cors__AllowedOrigins=*` (API pública e só de leitura); para restringir, troque pelo endereço do site.
+- **Primeiro acesso depois de um tempo parado**: o site abre na hora, e enquanto a API acorda as telas mostram um aviso de que
+  o servidor gratuito está acordando.
+
+Rodar a mesma imagem localmente:
+
+```bash
+docker build -t exoatlas-api .
+docker run --rm -p 8080:8080 -e Cors__AllowedOrigins="*" exoatlas-api   # http://localhost:8080/health
+```
 
 ## Endpoints
 
@@ -83,7 +173,8 @@ Extras: `GET /health`, `GET /api/v1/import-runs/latest` (status da última impor
 - **Fonte**: TAP síncrono do Exoplanet Archive, tabela `pscomppars` (um registro por planeta). A resposta CSV é lida em
   **streaming** (`ResponseHeadersRead` + leitor CSV próprio, registro a registro); o mesmo leitor serve para arquivos locais grandes.
 - **Lotes**: upsert a cada `Import:BatchSize` linhas (padrão 500), com `ChangeTracker.Clear()` entre lotes → memória constante.
-- **Incremental**: cada `ImportRun` guarda o maior `rowupdate`; a próxima execução pede só `rowupdate > watermark`.
+- **Atualização**: a tabela `pscomppars` não tem coluna de data de atualização, então cada execução via TAP é uma carga completa com upsert
+  (atualiza o que existe, insere o novo; ~6,5 mil linhas em segundos). Para CSVs locais exportados de tabelas que têm `rowupdate`, o maior valor é registrado em `ImportRun.SourceWatermark`.
 - **Normalização**: tudo em R⊕, M⊕, dias, UA, K, S⊕, pc/ly e L☉ linear. Unidades de Júpiter são convertidas; valores
   impossíveis (≤ 0, NaN, excentricidade ≥ 1) viram `null`. Lacunas preenchidas por relações físicas (luminosidade por
   Stefan–Boltzmann, semi-eixo pela 3ª lei de Kepler, fluxo = L/a², temperatura de equilíbrio com albedo 0,3) são marcadas em `derivedFields`.
