@@ -1,3 +1,4 @@
+using ExoAtlas.Domain.Imports;
 using ExoAtlas.Infrastructure.Importing;
 using Microsoft.Extensions.Options;
 
@@ -18,7 +19,8 @@ public sealed class ImportWorker(
     {
         if (mode.RunOnce)
         {
-            await RunOnceAsync(stoppingToken);
+            // Exit code 1 when the single run fails, so scripts (e.g. the Docker build) can react to it.
+            if (!await RunOnceAsync(stoppingToken)) Environment.ExitCode = 1;
             lifetime.StopApplication();
             return;
         }
@@ -32,22 +34,25 @@ public sealed class ImportWorker(
             await RunOnceAsync(stoppingToken);
     }
 
-    private async Task RunOnceAsync(CancellationToken ct)
+    private async Task<bool> RunOnceAsync(CancellationToken ct)
     {
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             var orchestrator = scope.ServiceProvider.GetRequiredService<ImportOrchestrator>();
-            await orchestrator.RunAsync(ct);
+            var run = await orchestrator.RunAsync(ct);
+            return run.Status != ImportStatus.Failed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             logger.LogInformation("Import cancelled by shutdown");
+            return false;
         }
         catch (Exception ex)
         {
             // Never let one failed run kill the scheduler.
             logger.LogError(ex, "Unhandled error in import run");
+            return false;
         }
     }
 }
