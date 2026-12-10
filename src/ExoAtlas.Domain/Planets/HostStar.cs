@@ -6,6 +6,7 @@ public class HostStar
 
     public int Id { get; set; }
     public required string Name { get; set; }
+    public string SearchName { get; set; } = "";
     public string? SpectralType { get; set; }
     public string? SpectralClass { get; set; }
     public double? EffectiveTempK { get; set; }

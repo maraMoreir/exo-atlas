@@ -20,8 +20,10 @@ src/
                            consultas com filtros/ordenação dinâmica, cache
   ExoAtlas.Api             Minimal APIs (/api/v1/exoplanets…)
   ExoAtlas.Worker          Job de importação/enriquecimento (agendado ou execução única)
+  ExoAtlas.Migrations.*    Migrations do EF Core, uma pasta por banco (Sqlite e Postgres)
 web/                     Frontend React (catálogo, ficha do planeta, comparação)
-tests/ExoAtlas.Tests       54 testes (domínio, normalização, CSV, importação, consultas, mídia, API ponta a ponta)
+tests/ExoAtlas.Tests       Testes (domínio, normalização, CSV, importação, consultas, mídia, migrations, API ponta a ponta)
+                           e testes opcionais contra as APIs reais da NASA
 Dockerfile, render.yaml    Imagem da API e Blueprint do Render (deploy gratuito, veja [Deploy](#deploy-gratuito))
 data/sample-exoplanets.csv Amostra com 13 planetas (valores APROXIMADOS, só para desenvolvimento/testes)
 ```
@@ -46,6 +48,38 @@ dotnet run --project src/ExoAtlas.Api
 Os dois processos compartilham `data/exoatlas.db` (SQLite em modo WAL, leitura não bloqueia a escrita do worker).
 Caminhos relativos do SQLite são resolvidos a partir da raiz do repositório (pasta do `ExoAtlas.slnx`), então tanto faz rodar da raiz ou da pasta do projeto.
 Para PostgreSQL: `Database:Provider=Postgres` e `ConnectionStrings:ExoAtlas=Host=…;Database=exoatlas;…`.
+
+### Banco e migrations
+
+O schema vem das migrations do EF Core, aplicadas pela API e pelo worker ao iniciar (`Database:ApplyMigrations`, padrão `true`).
+Cada banco tem o seu projeto de migrations: `src/ExoAtlas.Migrations.Sqlite` e `src/ExoAtlas.Migrations.Postgres`.
+Um arquivo SQLite antigo, criado antes das migrations, tem as tabelas recriadas na primeira execução e a próxima importação o preenche de novo.
+
+No PostgreSQL a busca por nome usa índices GIN com `pg_trgm`, então `LIKE '%termo%'` não varre a tabela inteira.
+A migration cria a extensão; o usuário do banco precisa de permissão para `CREATE EXTENSION` (ou um administrador cria `pg_trgm` antes).
+
+Ao mudar o modelo, gere a migration para os dois bancos:
+
+```bash
+dotnet tool restore
+dotnet ef migrations add NomeDaMudanca --project src/ExoAtlas.Migrations.Sqlite
+dotnet ef migrations add NomeDaMudanca --project src/ExoAtlas.Migrations.Postgres
+```
+
+Um teste falha se o modelo mudar sem migration nova.
+
+### Testes contra as APIs reais da NASA
+
+`dotnet test` usa dublês para os clientes da NASA e não depende de rede. Os testes `Category=Live` chamam o
+Exoplanet Archive e a Image Library de verdade e só rodam com a variável `EXOATLAS_LIVE_TESTS=1`:
+
+```bash
+EXOATLAS_LIVE_TESTS=1 dotnet test --filter Category=Live          # bash
+$env:EXOATLAS_LIVE_TESTS=1; dotnet test --filter Category=Live    # PowerShell
+```
+
+No GitHub, o workflow `CI` roda build e testes (sem os Live) e o build do frontend em cada push e PR.
+O workflow `Live NASA tests` roda os testes Live toda segunda-feira e pode ser disparado à mão em Actions.
 
 ## Frontend
 
@@ -204,7 +238,7 @@ Não é uma probabilidade científica de habitabilidade.
 
 ## Decisões e limitações do MVP
 
-- Banco padrão SQLite (zero configuração); PostgreSQL suportado por configuração. O schema é criado com `EnsureCreated`;
-  para produção, trocar por migrations do EF Core.
-- A filtragem de texto usa `lower(...) LIKE`, suficiente para o volume do arquivo (~6 mil planetas). Em PostgreSQL, um índice trigram melhora a busca.
-- O teste ponta a ponta contra as APIs reais da NASA não roda no CI (depende de rede); os clientes são testados com dublês.
+- Banco padrão SQLite (zero configuração); PostgreSQL suportado por configuração. O schema vem de migrations do EF Core, uma por banco.
+- A busca por nome usa colunas em minúsculas (`SearchName`) com `LIKE`. No PostgreSQL elas têm índice trigram (`pg_trgm`);
+  no SQLite o volume do arquivo (~6 mil planetas) não precisa disso.
+- Os testes contra as APIs reais da NASA rodam à parte (`EXOATLAS_LIVE_TESTS=1` ou o workflow semanal), porque dependem de rede.

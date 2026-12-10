@@ -16,13 +16,13 @@ public sealed class TestDb : IDisposable
     {
         _connection.Open();
         using var dbContext = Create();
-        dbContext.Database.EnsureCreated();
+        dbContext.Database.Migrate();
     }
 
     /// <summary>NoTracking by default, so tests fail if write paths forget AsTracking().</summary>
     public ExoAtlasDbContext Create() =>
         new(new DbContextOptionsBuilder<ExoAtlasDbContext>()
-            .UseSqlite(_connection)
+            .UseSqlite(_connection, sqlite => sqlite.MigrationsAssembly(DatabaseOptions.SqliteMigrationsAssembly))
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
             .Options);
 

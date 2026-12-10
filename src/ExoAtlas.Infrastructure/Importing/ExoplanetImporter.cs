@@ -83,7 +83,7 @@ public sealed class ExoplanetImporter(
         {
             if (!starsByName.TryGetValue(normalized.Star.Name, out var star))
             {
-                star = new HostStar { Name = normalized.Star.Name };
+                star = new HostStar { Name = normalized.Star.Name, SearchName = normalized.Star.Name.ToLowerInvariant() };
                 dbContext.HostStars.Add(star);
                 starsByName[star.Name] = star;
             }

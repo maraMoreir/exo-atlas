@@ -29,16 +29,15 @@ public static class DependencyInjection
         if (provider == DatabaseProvider.Sqlite)
             connectionString = SqlitePaths.Resolve(connectionString);
 
-        services.AddDbContext<ExoAtlasDbContext>(dbOptions =>
-        {
-            if (provider == DatabaseProvider.Postgres)
-                dbOptions.UseNpgsql(connectionString);
-            else
-                dbOptions.UseSqlite(connectionString);
-        });
+        services.AddDbContext<ExoAtlasDbContext>(dbOptions => ConfigureProvider(dbOptions, provider, connectionString));
         services.AddSingleton(TimeProvider.System);
         return services;
     }
+
+    public static DbContextOptionsBuilder ConfigureProvider(DbContextOptionsBuilder dbOptions, DatabaseProvider provider, string connectionString) =>
+        provider == DatabaseProvider.Postgres
+            ? dbOptions.UseNpgsql(connectionString, npgsql => npgsql.MigrationsAssembly(DatabaseOptions.PostgresMigrationsAssembly))
+            : dbOptions.UseSqlite(connectionString, sqlite => sqlite.MigrationsAssembly(DatabaseOptions.SqliteMigrationsAssembly));
 
     public static IServiceCollection AddExoAtlasReadSide(this IServiceCollection services, IConfiguration configuration)
     {

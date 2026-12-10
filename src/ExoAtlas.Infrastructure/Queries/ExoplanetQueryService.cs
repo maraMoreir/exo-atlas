@@ -103,7 +103,7 @@ public sealed class ExoplanetQueryService(ExoAtlasDbContext dbContext)
         if (!string.IsNullOrWhiteSpace(filter.Search))
         {
             var term = filter.Search.Trim().ToLowerInvariant();
-            query = query.Where(planet => planet.SearchName.Contains(term) || planet.HostStar.Name.ToLower().Contains(term));
+            query = query.Where(planet => planet.SearchName.Contains(term) || planet.HostStar.SearchName.Contains(term));
         }
 
         if (filter.MinRadius is { } minRadius) query = query.Where(planet => planet.RadiusEarth >= minRadius);

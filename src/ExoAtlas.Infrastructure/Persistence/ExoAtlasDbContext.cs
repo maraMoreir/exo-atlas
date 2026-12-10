@@ -12,16 +12,28 @@ public class ExoAtlasDbContext(DbContextOptions<ExoAtlasDbContext> options) : Db
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
     public DbSet<ImportRun> ImportRuns => Set<ImportRun>();
 
+    private const string TrigramExtension = "pg_trgm";
+    private const string TrigramOperators = "gin_trgm_ops";
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var usesPostgres = Database.IsNpgsql();
+        if (usesPostgres)
+            modelBuilder.HasPostgresExtension(TrigramExtension);
+
         modelBuilder.Entity<HostStar>(entity =>
         {
             entity.ToTable("host_stars");
             entity.Property(star => star.Name).HasMaxLength(200);
+            entity.Property(star => star.SearchName).HasMaxLength(200);
             entity.Property(star => star.SpectralType).HasMaxLength(64);
             entity.Property(star => star.SpectralClass).HasMaxLength(1);
             entity.HasIndex(star => star.Name).IsUnique();
             entity.HasIndex(star => star.SpectralClass);
+            if (usesPostgres)
+                entity.HasIndex(star => star.SearchName).HasMethod("gin").HasOperators(TrigramOperators);
+            else
+                entity.HasIndex(star => star.SearchName);
         });
 
         modelBuilder.Entity<Exoplanet>(entity =>
@@ -41,7 +53,10 @@ public class ExoAtlasDbContext(DbContextOptions<ExoAtlasDbContext> options) : Db
             entity.HasOne(planet => planet.HostStar).WithMany(star => star.Planets).HasForeignKey(planet => planet.HostStarId);
 
             entity.HasIndex(planet => planet.Name).IsUnique();
-            entity.HasIndex(planet => planet.SearchName);
+            if (usesPostgres)
+                entity.HasIndex(planet => planet.SearchName).HasMethod("gin").HasOperators(TrigramOperators);
+            else
+                entity.HasIndex(planet => planet.SearchName);
             entity.HasIndex(planet => planet.RadiusEarth);
             entity.HasIndex(planet => planet.MassEarth);
             entity.HasIndex(planet => planet.OrbitalPeriodDays);
