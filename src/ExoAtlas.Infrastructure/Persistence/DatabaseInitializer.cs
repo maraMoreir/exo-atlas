@@ -8,7 +8,8 @@ namespace ExoAtlas.Infrastructure.Persistence;
 public static class DatabaseInitializer
 {
     private const string LegacyMarkerTable = "exoplanets";
-    private static readonly string[] LegacyTables = ["exoplanets", "media_assets", "import_runs", "host_stars"];
+    private const string DropLegacyTablesSql =
+        "DROP TABLE IF EXISTS \"exoplanets\"; DROP TABLE IF EXISTS \"media_assets\"; DROP TABLE IF EXISTS \"import_runs\"; DROP TABLE IF EXISTS \"host_stars\";";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -44,7 +45,6 @@ public static class DatabaseInitializer
         if (legacyTableCount == 0) return;
 
         logger.LogWarning("SQLite database was created without migrations; recreating its tables, the next import fills them again");
-        foreach (var table in LegacyTables)
-            await dbContext.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS \"" + table + "\";", cancellationToken);
+        await dbContext.Database.ExecuteSqlRawAsync(DropLegacyTablesSql, cancellationToken);
     }
 }

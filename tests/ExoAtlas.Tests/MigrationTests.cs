@@ -44,7 +44,7 @@ public class MigrationTests
         foreach (var entityType in new[] { typeof(Exoplanet), typeof(HostStar) })
         {
             var searchIndex = model.FindEntityType(entityType)!.GetIndexes()
-                .Single(index => index.Properties.Single().Name == nameof(Exoplanet.SearchName));
+                .Single(index => index.Properties.Count == 1 && index.Properties[0].Name == nameof(Exoplanet.SearchName));
             Assert.Equal("gin", searchIndex.GetMethod());
             Assert.Equal(["gin_trgm_ops"], searchIndex.GetOperators());
         }
