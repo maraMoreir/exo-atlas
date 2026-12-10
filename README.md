@@ -119,7 +119,7 @@ Como funciona:
   Se a NASA estiver fora do ar no build, a imagem sai sem dados e o contêiner importa ao iniciar (`deploy/docker-entrypoint.sh`).
   O worker em modo `--once` sai com código 1 quando a importação falha.
 - **Atualizar os dados**: no serviço `exoatlas-api`, **Manual Deploy > Clear build cache & deploy** baixa o catálogo de novo.
-- **Endereço da API no site**: o `render.yaml` passa o host da API para o build do frontend em `VITE_API_BASE`. A API libera CORS
+- **Endereço da API no site**: o `render.yaml` passa a URL pública da API (`https://exoatlas-api.onrender.com`) para o build do frontend em `VITE_API_BASE`; se o Render der outro endereço à API, troque ali. A API libera CORS
   com `Cors__AllowedOrigins=*` (API pública e só de leitura); para restringir, troque pelo endereço do site.
 - **Primeiro acesso depois de um tempo parado**: o site abre na hora, e enquanto a API acorda as telas mostram um aviso de que
   o servidor gratuito está acordando.

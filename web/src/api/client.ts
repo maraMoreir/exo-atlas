@@ -1,8 +1,8 @@
 import type { CompareResult, ExoplanetDetail, ExoplanetListItem, PagedResult, ValidationProblem } from "./types";
 
 const REFERENCE_NAMES: Record<string, string> = { earth: "Terra", jupiter: "Júpiter" };
-// Empty = same origin (Vite proxy in dev). In production, the API URL; a bare host (as Render's
-// fromService gives it, e.g. "exoatlas-api.onrender.com") gets https:// in front.
+// Empty = same origin (Vite proxy in dev). In production, the API URL; a bare host
+// gets https:// in front, and a bare service name gets .onrender.com too.
 const BASE = normalizeBase(import.meta.env.VITE_API_BASE as string | undefined);
 
 /** True when the API lives on another host (production build), false with the dev proxy. */
@@ -11,7 +11,9 @@ export const apiIsRemote = BASE !== "";
 function normalizeBase(raw: string | undefined): string {
   const v = (raw ?? "").trim().replace(/\/+$/, "");
   if (!v) return "";
-  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+  if (/^https?:\/\//i.test(v)) return v;
+  // Render's fromService "host" is the internal name (e.g. "exoatlas-api"); its public URL is <name>.onrender.com.
+  return v.includes(".") ? `https://${v}` : `https://${v}.onrender.com`;
 }
 
 export class ApiError extends Error {

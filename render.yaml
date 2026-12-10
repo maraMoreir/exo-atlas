@@ -34,11 +34,10 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22.22.0"
+      # Public URL of the API. (fromService "host" gives the internal name, which browsers can't reach.)
+      # If Render gave the API a different URL (name taken), change it here.
       - key: VITE_API_BASE
-        fromService:
-          type: web
-          name: exoatlas-api
-          property: host
+        value: https://exoatlas-api.onrender.com
     routes:
       - type: rewrite
         source: /*
