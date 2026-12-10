@@ -11,67 +11,76 @@ namespace ExoAtlas.Tests;
 
 public class RegressionTests : IDisposable
 {
-    private readonly TestDb _db = new();
-    public void Dispose() => _db.Dispose();
+    private readonly TestDb _testDb = new();
+    public void Dispose() => _testDb.Dispose();
 
-    private static ExoplanetImporter Importer(ExoAtlasDbContext db) =>
-        new(db, Options.Create(new ImportOptions { BatchSize = 10 }), TimeProvider.System, NullLogger<ExoplanetImporter>.Instance);
+    private sealed class FakeArchiveSource(params ArchivePlanetRow[] rows) : IExoplanetArchiveSource
+    {
+        public IAsyncEnumerable<ArchivePlanetRow> StreamAsync(CancellationToken cancellationToken) => Fixtures.ToAsync(rows);
+    }
+
+    private sealed class SingleImageLibrary : INasaImageLibrary
+    {
+        public Task<IReadOnlyList<NasaImage>> SearchAsync(string query, int maxResults, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<NasaImage>>([new NasaImage("id-" + query, query, null, null, null, null)]);
+    }
 
     [Fact]
     public async Task Reimport_persists_changed_values_with_no_tracking_default()
     {
-        ArchivePlanetRow Row(double radius, string spec) => new() { PlanetName = "X b", HostName = "X", RadiusEarth = radius, EquilibriumTempK = 250, SpectralType = spec };
-
-        await using (var db = _db.Create()) await Importer(db).ImportAsync(Fixtures.ToAsync([Row(1.0, "G2 V")]), default);
-        await using (var db = _db.Create())
+        static ArchivePlanetRow PlanetRow(double radiusEarth, string spectralType) => new()
         {
-            var stats = await Importer(db).ImportAsync(Fixtures.ToAsync([Row(2.0, "K1 V")]), default);
+            PlanetName = "X b",
+            HostName = "X",
+            RadiusEarth = radiusEarth,
+            EquilibriumTempK = 250,
+            SpectralType = spectralType,
+        };
+
+        await using (var dbContext = _testDb.Create())
+            await Fixtures.CreateImporter(dbContext, batchSize: 10).ImportAsync(Fixtures.ToAsync([PlanetRow(1.0, "G2 V")]), default);
+
+        await using (var dbContext = _testDb.Create())
+        {
+            var stats = await Fixtures.CreateImporter(dbContext, batchSize: 10).ImportAsync(Fixtures.ToAsync([PlanetRow(2.0, "K1 V")]), default);
             Assert.Equal(1, stats.Updated);
         }
-        await using var check = _db.Create();
-        var p = await check.Exoplanets.Include(x => x.HostStar).SingleAsync();
-        Assert.Equal(2.0, p.RadiusEarth);
-        Assert.Equal("K", p.HostStar.SpectralClass);
-        Assert.Equal(1, await check.HostStars.CountAsync());
-    }
 
-    private sealed class FakeArchive(params ArchivePlanetRow[] rows) : IExoplanetArchiveSource
-    {
-        public IAsyncEnumerable<ArchivePlanetRow> StreamAsync(DateTimeOffset? updatedSince, CancellationToken ct) => Fixtures.ToAsync(rows);
-    }
-
-    private sealed class EmptyLibrary : INasaImageLibrary
-    {
-        public Task<IReadOnlyList<NasaImage>> SearchAsync(string query, int max, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<NasaImage>>([new NasaImage("id-" + query, query, null, null, null, null)]);
+        await using var verification = _testDb.Create();
+        var planet = await verification.Exoplanets.Include(exoplanet => exoplanet.HostStar).SingleAsync();
+        Assert.Equal(2.0, planet.RadiusEarth);
+        Assert.Equal("K", planet.HostStar.SpectralClass);
+        Assert.Equal(1, await verification.HostStars.CountAsync());
     }
 
     [Fact]
     public async Task Import_run_is_finalized_with_status_and_counts()
     {
-        await using var db = _db.Create();
-        var media = new MediaEnricher(_db.Create(), new EmptyLibrary(), Options.Create(new NasaImageLibraryOptions()), TimeProvider.System, NullLogger<MediaEnricher>.Instance);
-        var orchestrator = new ImportOrchestrator(db, new FakeArchive(new ArchivePlanetRow { PlanetName = "A b", HostName = "A", RadiusEarth = 1 }),
-            Importer(db), media, Options.Create(new ImportOptions()), TimeProvider.System, NullLogger<ImportOrchestrator>.Instance);
+        await using var dbContext = _testDb.Create();
+        var mediaEnricher = new MediaEnricher(_testDb.Create(), new SingleImageLibrary(), Options.Create(new NasaImageLibraryOptions()),
+            TimeProvider.System, NullLogger<MediaEnricher>.Instance);
+        var archiveSource = new FakeArchiveSource(new ArchivePlanetRow { PlanetName = "A b", HostName = "A", RadiusEarth = 1 });
+        var orchestrator = new ImportOrchestrator(dbContext, archiveSource, Fixtures.CreateImporter(dbContext, batchSize: 10), mediaEnricher,
+            Options.Create(new ImportOptions()), TimeProvider.System, NullLogger<ImportOrchestrator>.Instance);
 
         await orchestrator.RunAsync(default);
 
-        await using var check = _db.Create();
-        var run = await check.ImportRuns.SingleAsync();
-        Assert.Equal(ImportStatus.Succeeded, run.Status);
-        Assert.Equal(ImportKind.Full, run.Kind);
-        Assert.Equal(1, run.RowsRead);
-        Assert.Equal(1, run.PlanetsInserted);
-        Assert.NotNull(run.FinishedAt);
+        await using var verification = _testDb.Create();
+        var importRun = await verification.ImportRuns.SingleAsync();
+        Assert.Equal(ImportStatus.Succeeded, importRun.Status);
+        Assert.Equal(ImportKind.Full, importRun.Kind);
+        Assert.Equal(1, importRun.RowsRead);
+        Assert.Equal(1, importRun.PlanetsInserted);
+        Assert.NotNull(importRun.FinishedAt);
     }
 
     [Fact]
     public void Relative_sqlite_path_resolves_against_repo_root()
     {
-        var root = SqlitePaths.FindRoot(AppContext.BaseDirectory);
-        Assert.NotNull(root);
-        var cs = SqlitePaths.Resolve("Data Source=data/x.db");
-        Assert.Contains(Path.Combine(root!, "data", "x.db"), cs);
+        var rootDirectory = SqlitePaths.FindRoot(AppContext.BaseDirectory);
+        Assert.NotNull(rootDirectory);
+        var connectionString = SqlitePaths.Resolve("Data Source=data/x.db");
+        Assert.Contains(Path.Combine(rootDirectory!, "data", "x.db"), connectionString);
         Assert.Equal("Data Source=:memory:", SqlitePaths.Resolve("Data Source=:memory:"));
     }
 }

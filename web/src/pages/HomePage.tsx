@@ -7,7 +7,7 @@ import { PlanetCard } from "../components/PlanetCard";
 import { ErrorPanel } from "../components/States";
 import { num } from "../lib/format";
 
-const ROUTES = [
+const SHORTCUTS = [
   { to: "/catalogo?habitability=High", label: "Habitabilidade alta" },
   { to: "/catalogo?sortBy=distance&sortDir=asc", label: "Os mais próximos" },
   { to: "/catalogo?minRadius=0.8&maxRadius=1.25&sortBy=habitability", label: "Do tamanho da Terra" },
@@ -15,6 +15,8 @@ const ROUTES = [
   { to: "/catalogo?discoveryMethod=Imaging", label: "Vistos em imagem direta" },
   { to: "/catalogo?minTemp=1500&sortBy=temperature&sortDir=desc", label: "Mundos incandescentes" },
 ];
+
+const GHOST_CARDS = [0, 1, 2, 3, 4, 5];
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -30,9 +32,10 @@ export function HomePage() {
 
   useEffect(() => { document.title = "ExoAtlas · Atlas de exoplanetas"; }, []);
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    navigate(term.trim() ? `/catalogo?search=${encodeURIComponent(term.trim())}` : "/catalogo");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const search = term.trim();
+    navigate(search ? `/catalogo?search=${encodeURIComponent(search)}` : "/catalogo");
   };
 
   return (
@@ -55,14 +58,14 @@ export function HomePage() {
           <form className="hero-search" onSubmit={submit} role="search">
             <input
               value={term}
-              onChange={(e) => setTerm(e.target.value)}
+              onChange={(event) => setTerm(event.target.value)}
               placeholder="Nome do planeta ou da estrela"
               aria-label="Buscar planeta ou estrela"
             />
             <button className="btn btn--accent" type="submit">Explorar</button>
           </form>
           <nav className="hero-routes" aria-label="Atalhos do catálogo">
-            {ROUTES.map((r) => <Link key={r.to} to={r.to}>{r.label}</Link>)}
+            {SHORTCUTS.map((shortcut) => <Link key={shortcut.to} to={shortcut.to}>{shortcut.label}</Link>)}
           </nav>
         </div>
         <p className="hero-caption">Buraco negro de Schwarzschild simulado em tempo real: a luz do disco de acreção é curvada pela gravidade.</p>
@@ -75,8 +78,8 @@ export function HomePage() {
         </header>
         {top.isError && <ErrorPanel error={top.error} onRetry={() => top.refetch()} />}
         <div className="pgrid">
-          {top.data?.items.map((p) => <PlanetCard key={p.id} p={p} />)}
-          {top.isPending && Array.from({ length: 6 }, (_, i) => <div key={i} className="pcard pcard--ghost" aria-hidden="true" />)}
+          {top.data?.items.map((planet) => <PlanetCard key={planet.id} planet={planet} />)}
+          {top.isPending && GHOST_CARDS.map((ghost) => <div key={ghost} className="pcard pcard--ghost" aria-hidden="true" />)}
         </div>
       </section>
     </>

@@ -16,35 +16,42 @@ namespace ExoAtlas.Infrastructure;
 public static class DependencyInjection
 {
     public const string ConnectionStringName = "ExoAtlas";
+    private const string DefaultSqliteConnectionString = "Data Source=data/exoatlas.db";
+    private const int MaxCachePayloadBytes = 4 * 1024 * 1024;
 
-    public static IServiceCollection AddExoAtlasPersistence(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddExoAtlasPersistence(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<DatabaseOptions>(config.GetSection(DatabaseOptions.Section));
-        var provider = config.GetSection(DatabaseOptions.Section).Get<DatabaseOptions>()?.Provider ?? DatabaseProvider.Sqlite;
-        var cs = config.GetConnectionString(ConnectionStringName) ?? "Data Source=data/exoatlas.db";
-        if (provider == DatabaseProvider.Sqlite) cs = SqlitePaths.Resolve(cs);
+        var databaseSection = configuration.GetSection(DatabaseOptions.Section);
+        services.Configure<DatabaseOptions>(databaseSection);
 
-        services.AddDbContext<ExoAtlasDbContext>(o =>
+        var provider = databaseSection.Get<DatabaseOptions>()?.Provider ?? DatabaseProvider.Sqlite;
+        var connectionString = configuration.GetConnectionString(ConnectionStringName) ?? DefaultSqliteConnectionString;
+        if (provider == DatabaseProvider.Sqlite)
+            connectionString = SqlitePaths.Resolve(connectionString);
+
+        services.AddDbContext<ExoAtlasDbContext>(dbOptions =>
         {
-            _ = provider switch
-            {
-                DatabaseProvider.Postgres => o.UseNpgsql(cs),
-                _ => o.UseSqlite(cs),
-            };
+            if (provider == DatabaseProvider.Postgres)
+                dbOptions.UseNpgsql(connectionString);
+            else
+                dbOptions.UseSqlite(connectionString);
         });
         services.AddSingleton(TimeProvider.System);
         return services;
     }
 
-    /// <summary>Read side used by the API: query services + HybridCache.</summary>
-    public static IServiceCollection AddExoAtlasReadSide(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddExoAtlasReadSide(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<ReadCacheOptions>(config.GetSection(ReadCacheOptions.Section));
+        services.Configure<ReadCacheOptions>(configuration.GetSection(ReadCacheOptions.Section));
         services.AddMemoryCache();
-        services.AddHybridCache(o =>
+        services.AddHybridCache(cacheOptions =>
         {
-            o.MaximumPayloadBytes = 4 * 1024 * 1024;
-            o.DefaultEntryOptions = new() { Expiration = TimeSpan.FromMinutes(5), LocalCacheExpiration = TimeSpan.FromMinutes(5) };
+            cacheOptions.MaximumPayloadBytes = MaxCachePayloadBytes;
+            cacheOptions.DefaultEntryOptions = new()
+            {
+                Expiration = TimeSpan.FromMinutes(5),
+                LocalCacheExpiration = TimeSpan.FromMinutes(5),
+            };
         });
         services.AddSingleton<DataVersionProvider>();
         services.AddSingleton<ExoplanetReadCache>();
@@ -52,31 +59,36 @@ public static class DependencyInjection
         return services;
     }
 
-    /// <summary>Write side used by the worker: archive + image clients (with retry/timeout/circuit breaker), importer, enricher.</summary>
-    public static IServiceCollection AddExoAtlasImport(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddExoAtlasImport(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<ImportOptions>(config.GetSection(ImportOptions.Section));
-        services.Configure<ExoplanetArchiveOptions>(config.GetSection(ExoplanetArchiveOptions.Section));
-        services.Configure<NasaImageLibraryOptions>(config.GetSection(NasaImageLibraryOptions.Section));
+        services.Configure<ImportOptions>(configuration.GetSection(ImportOptions.Section));
+        services.Configure<ExoplanetArchiveOptions>(configuration.GetSection(ExoplanetArchiveOptions.Section));
+        services.Configure<NasaImageLibraryOptions>(configuration.GetSection(NasaImageLibraryOptions.Section));
 
-        services.AddHttpClient<IExoplanetArchiveSource, NasaExoplanetArchiveClient>((sp, c) =>
+        services.AddHttpClient<IExoplanetArchiveSource, NasaExoplanetArchiveClient>((serviceProvider, httpClient) =>
             {
-                var o = sp.GetRequiredService<IOptions<ExoplanetArchiveOptions>>().Value;
-                c.BaseAddress = o.BaseUrl;
-                c.Timeout = Timeout.InfiniteTimeSpan; // governed by the resilience pipeline below
+                var archiveOptions = serviceProvider.GetRequiredService<IOptions<ExoplanetArchiveOptions>>().Value;
+                httpClient.BaseAddress = archiveOptions.BaseUrl;
+                httpClient.Timeout = Timeout.InfiniteTimeSpan;
             })
-            .AddResilienceHandler("exoplanet-archive", (b, ctx) =>
+            .AddResilienceHandler("exoplanet-archive", (pipeline, context) =>
             {
-                var o = ctx.ServiceProvider.GetRequiredService<IOptions<ExoplanetArchiveOptions>>().Value;
-                b.AddRetry(new HttpRetryStrategyOptions { MaxRetryAttempts = 3, BackoffType = DelayBackoffType.Exponential, UseJitter = true, Delay = TimeSpan.FromSeconds(5) });
-                b.AddTimeout(o.RequestTimeout); // until headers arrive; the body is then streamed
+                var archiveOptions = context.ServiceProvider.GetRequiredService<IOptions<ExoplanetArchiveOptions>>().Value;
+                pipeline.AddRetry(new HttpRetryStrategyOptions
+                {
+                    MaxRetryAttempts = 3,
+                    BackoffType = DelayBackoffType.Exponential,
+                    UseJitter = true,
+                    Delay = TimeSpan.FromSeconds(5),
+                });
+                pipeline.AddTimeout(archiveOptions.RequestTimeout);
             });
 
-        services.AddHttpClient<INasaImageLibrary, NasaImageLibraryClient>((sp, c) =>
+        services.AddHttpClient<INasaImageLibrary, NasaImageLibraryClient>((serviceProvider, httpClient) =>
             {
-                c.BaseAddress = sp.GetRequiredService<IOptions<NasaImageLibraryOptions>>().Value.BaseUrl;
+                httpClient.BaseAddress = serviceProvider.GetRequiredService<IOptions<NasaImageLibraryOptions>>().Value.BaseUrl;
             })
-            .AddStandardResilienceHandler(); // retry + attempt timeout + circuit breaker
+            .AddStandardResilienceHandler();
 
         services.AddScoped<ExoplanetImporter>();
         services.AddScoped<MediaEnricher>();

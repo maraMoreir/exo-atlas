@@ -1,46 +1,49 @@
 import type { CompareResult, ExoplanetDetail, ExoplanetListItem, PagedResult, ValidationProblem } from "./types";
 
 const REFERENCE_NAMES: Record<string, string> = { earth: "Terra", jupiter: "Júpiter" };
-// Empty = same origin (Vite proxy in dev). In production, the API URL; a bare host (as Render's
-// fromService gives it, e.g. "exoatlas-api.onrender.com") gets https:// in front.
-const BASE = normalizeBase(import.meta.env.VITE_API_BASE as string | undefined);
+const BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE as string | undefined);
 
 /** True when the API lives on another host (production build), false with the dev proxy. */
-export const apiIsRemote = BASE !== "";
+export const apiIsRemote = BASE_URL !== "";
 
-function normalizeBase(raw: string | undefined): string {
-  const v = (raw ?? "").trim().replace(/\/+$/, "");
-  if (!v) return "";
-  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+function normalizeBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
 export class ApiError extends Error {
   constructor(public status: number, public problem: ValidationProblem | null) {
-    super(describe(status, problem));
+    super(describeError(status, problem));
   }
 }
 
-function describe(status: number, p: ValidationProblem | null): string {
-  if (p?.errors) return Object.values(p.errors).flat().join(" ");
-  if (p?.detail) return p.detail;
-  if (p?.title) return p.title;
+function describeError(status: number, problem: ValidationProblem | null): string {
+  if (problem?.errors) return Object.values(problem.errors).flat().join(" ");
+  if (problem?.detail) return problem.detail;
+  if (problem?.title) return problem.title;
   if (status === 0) return "Não foi possível falar com a API do ExoAtlas.";
   return `A API respondeu ${status}.`;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response;
+async function readProblem(response: Response): Promise<ValidationProblem | null> {
   try {
-    res = await fetch(BASE + path, { ...init, headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) } });
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function request<TResponse>(path: string, init?: RequestInit): Promise<TResponse> {
+  const headers = { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) };
+  let response: Response;
+  try {
+    response = await fetch(BASE_URL + path, { ...init, headers });
   } catch {
     throw new ApiError(0, null);
   }
-  if (!res.ok) {
-    let problem: ValidationProblem | null = null;
-    try { problem = await res.json(); } catch { /* not JSON */ }
-    throw new ApiError(res.status, problem);
-  }
-  return res.json() as Promise<T>;
+  if (!response.ok) throw new ApiError(response.status, await readProblem(response));
+  return response.json() as Promise<TResponse>;
 }
 
 export const api = {
@@ -48,11 +51,12 @@ export const api = {
     request<PagedResult<ExoplanetListItem>>(`/api/v1/exoplanets?${params}`, { signal }),
   get: (id: number, signal?: AbortSignal) => request<ExoplanetDetail>(`/api/v1/exoplanets/${id}`, { signal }),
   compare: async (ids: number[], includeEarth: boolean, includeJupiter: boolean, signal?: AbortSignal) => {
-    const r = await request<CompareResult>(`/api/v1/exoplanets/compare`, {
+    const result = await request<CompareResult>(`/api/v1/exoplanets/compare`, {
       method: "POST",
       body: JSON.stringify({ ids, includeEarth, includeJupiter }),
       signal,
     });
-    return { ...r, bodies: r.bodies.map((b) => ({ ...b, name: REFERENCE_NAMES[b.id] ?? b.name })) };
+    const bodies = result.bodies.map((body) => ({ ...body, name: REFERENCE_NAMES[body.id] ?? body.name }));
+    return { ...result, bodies };
   },
 };

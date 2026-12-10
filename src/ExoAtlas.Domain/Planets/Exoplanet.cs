@@ -11,7 +11,6 @@ public class Exoplanet
 {
     public int Id { get; set; }
     public required string Name { get; set; }
-    /// <summary>Lower-cased name for case-insensitive search across providers.</summary>
     public string SearchName { get; set; } = "";
     public int HostStarId { get; set; }
     public HostStar HostStar { get; set; } = null!;
@@ -20,7 +19,6 @@ public class Exoplanet
     public int? DiscoveryYear { get; set; }
     public string? DiscoveryFacility { get; set; }
 
-    // Canonical measurements
     public double? RadiusEarth { get; private set; }
     public double? MassEarth { get; private set; }
     public double? OrbitalPeriodDays { get; private set; }
@@ -31,15 +29,13 @@ public class Exoplanet
     public double? DistanceParsecs { get; private set; }
     public double? DistanceLightYears { get; private set; }
 
-    // Habitability (flattened HabitabilityScore)
     public double? HabitabilityValue { get; private set; }
     public HabitabilityClass HabitabilityClass { get; private set; }
     public double? HabitabilityTemperatureComponent { get; private set; }
-    public double? HabitabilityEnergyComponent { get; private set; }
+    public double? HabitabilityInsolationComponent { get; private set; }
     public double? HabitabilitySizeComponent { get; private set; }
     public string? HabitabilityMissingFields { get; private set; }
 
-    // Comparison (flattened ComparisonMetrics), ready for charts
     public double? RadiusVsEarth { get; private set; }
     public double? RadiusVsJupiter { get; private set; }
     public double? MassVsEarth { get; private set; }
@@ -49,27 +45,24 @@ public class Exoplanet
     public double? SemiMajorAxisVsEarth { get; private set; }
     public double? SemiMajorAxisVsJupiter { get; private set; }
 
-    /// <summary>Comma-separated list of fields filled by derivation during import (e.g. "insolation,equilibriumTemperature").</summary>
     public string? DerivedFields { get; set; }
 
-    /// <summary>Comma-separated media topic keys associated to this planet (see MediaTopics).</summary>
     public string? MediaTopics { get; set; }
 
     public DateTimeOffset? SourceUpdatedAt { get; set; }
     public DateTimeOffset ImportedAt { get; set; }
 
-    /// <summary>Applies normalized measurements and recomputes every derived value (habitability, ratios, distance).</summary>
-    public void ApplyMeasurements(PlanetMeasurements m, double? stellarLuminositySun)
+    public void ApplyMeasurements(PlanetMeasurements measurements, double? stellarLuminositySun)
     {
-        RadiusEarth = m.RadiusEarth;
-        MassEarth = m.MassEarth;
-        OrbitalPeriodDays = m.OrbitalPeriodDays;
-        SemiMajorAxisAu = m.SemiMajorAxisAu;
-        Eccentricity = m.Eccentricity;
-        EquilibriumTempK = m.EquilibriumTempK;
-        InsolationEarth = m.InsolationEarth;
-        DistanceParsecs = m.DistanceParsecs;
-        DistanceLightYears = m.DistanceParsecs is { } pc ? Math.Round(pc * Units.LightYearsPerParsec, 4) : null;
+        RadiusEarth = measurements.RadiusEarth;
+        MassEarth = measurements.MassEarth;
+        OrbitalPeriodDays = measurements.OrbitalPeriodDays;
+        SemiMajorAxisAu = measurements.SemiMajorAxisAu;
+        Eccentricity = measurements.Eccentricity;
+        EquilibriumTempK = measurements.EquilibriumTempK;
+        InsolationEarth = measurements.InsolationEarth;
+        DistanceParsecs = measurements.DistanceParsecs;
+        DistanceLightYears = Units.ToLightYears(measurements.DistanceParsecs);
         SearchName = Name.ToLowerInvariant();
 
         var score = HabitabilityCalculator.Calculate(new HabitabilityInputs(
@@ -77,20 +70,20 @@ public class Exoplanet
         HabitabilityValue = score.Value;
         HabitabilityClass = score.Class;
         HabitabilityTemperatureComponent = score.TemperatureComponent;
-        HabitabilityEnergyComponent = score.EnergyComponent;
+        HabitabilityInsolationComponent = score.InsolationComponent;
         HabitabilitySizeComponent = score.SizeComponent;
         HabitabilityMissingFields = score.MissingFields.Count == 0 ? null : string.Join(',', score.MissingFields);
 
-        var cmp = ComparisonMetrics.From(RadiusEarth, MassEarth, OrbitalPeriodDays, SemiMajorAxisAu);
-        (RadiusVsEarth, RadiusVsJupiter) = (cmp.Radius.VsEarth, cmp.Radius.VsJupiter);
-        (MassVsEarth, MassVsJupiter) = (cmp.Mass.VsEarth, cmp.Mass.VsJupiter);
-        (PeriodVsEarth, PeriodVsJupiter) = (cmp.OrbitalPeriod.VsEarth, cmp.OrbitalPeriod.VsJupiter);
-        (SemiMajorAxisVsEarth, SemiMajorAxisVsJupiter) = (cmp.SemiMajorAxis.VsEarth, cmp.SemiMajorAxis.VsJupiter);
+        var comparison = ComparisonMetrics.From(RadiusEarth, MassEarth, OrbitalPeriodDays, SemiMajorAxisAu);
+        (RadiusVsEarth, RadiusVsJupiter) = (comparison.Radius.VsEarth, comparison.Radius.VsJupiter);
+        (MassVsEarth, MassVsJupiter) = (comparison.Mass.VsEarth, comparison.Mass.VsJupiter);
+        (PeriodVsEarth, PeriodVsJupiter) = (comparison.OrbitalPeriod.VsEarth, comparison.OrbitalPeriod.VsJupiter);
+        (SemiMajorAxisVsEarth, SemiMajorAxisVsJupiter) = (comparison.SemiMajorAxis.VsEarth, comparison.SemiMajorAxis.VsJupiter);
     }
 
     public HabitabilityScore Habitability => HabitabilityScore.Restore(
         HabitabilityValue, HabitabilityClass, HabitabilityTemperatureComponent,
-        HabitabilityEnergyComponent, HabitabilitySizeComponent, HabitabilityMissingFields);
+        HabitabilityInsolationComponent, HabitabilitySizeComponent, HabitabilityMissingFields);
 
     public ComparisonMetrics Comparison => new(
         new(RadiusVsEarth, RadiusVsJupiter),

@@ -2,39 +2,43 @@ import { useSyncExternalStore } from "react";
 
 export interface PickedPlanet { id: number; name: string; radiusEarth: number | null; equilibriumTempK: number | null }
 
-const KEY = "exoatlas.compare";
+const STORAGE_KEY = "exoatlas.compare";
 export const MAX_COMPARE = 4;
-let state: PickedPlanet[] = read();
+
+let picked: PickedPlanet[] = readStoredSelection();
 const listeners = new Set<() => void>();
 
-function read(): PickedPlanet[] {
+function readStoredSelection(): PickedPlanet[] {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? v.slice(0, MAX_COMPARE) : [];
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.slice(0, MAX_COMPARE) : [];
   } catch {
     return [];
   }
 }
 
-function set(next: PickedPlanet[]) {
-  state = next;
-  localStorage.setItem(KEY, JSON.stringify(next));
-  listeners.forEach((l) => l());
+function setPicked(next: PickedPlanet[]) {
+  picked = next;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  listeners.forEach((listener) => listener());
 }
 
 export const compareStore = {
-  toggle(p: PickedPlanet) {
-    if (state.some((x) => x.id === p.id)) set(state.filter((x) => x.id !== p.id));
-    else if (state.length < MAX_COMPARE) set([...state, p]);
+  toggle(planet: PickedPlanet) {
+    if (picked.some((item) => item.id === planet.id)) setPicked(picked.filter((item) => item.id !== planet.id));
+    else if (picked.length < MAX_COMPARE) setPicked([...picked, planet]);
   },
-  remove(id: number) { set(state.filter((x) => x.id !== id)); },
-  clear() { set([]); },
-  replace(list: PickedPlanet[]) { set(list.slice(0, MAX_COMPARE)); },
+  remove(id: number) { setPicked(picked.filter((item) => item.id !== id)); },
+  clear() { setPicked([]); },
+  replace(planets: PickedPlanet[]) { setPicked(planets.slice(0, MAX_COMPARE)); },
 };
 
 export function useCompare() {
   return useSyncExternalStore(
-    (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
-    () => state,
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => picked,
   );
 }

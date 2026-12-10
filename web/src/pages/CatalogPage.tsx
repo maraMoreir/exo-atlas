@@ -10,29 +10,32 @@ import { ErrorPanel, Loading } from "../components/States";
 import { DEFAULT_DIR, DEFAULT_PAGE_SIZE, DEFAULT_SORT, FILTER_KEYS, SORTS, toApiParams } from "../lib/filters";
 import { num } from "../lib/format";
 
+const PAGE_SIZES = ["12", "24", "48", "96"];
+
 export function CatalogPage() {
-  const [sp, setSp] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const apiParams = toApiParams(sp);
-  const key = apiParams.toString();
-  const q = useQuery({
-    queryKey: ["search", key],
+  const apiParams = toApiParams(searchParams);
+  const searchQuery = useQuery({
+    queryKey: ["search", apiParams.toString()],
     queryFn: ({ signal }) => api.search(apiParams, signal),
     placeholderData: keepPreviousData,
   });
 
-  const view = sp.get("view") === "tabela" ? "tabela" : "cards";
-  const sortBy = sp.get("sortBy") ?? DEFAULT_SORT;
-  const sortDir = sp.get("sortDir") ?? DEFAULT_DIR;
-  const pageSize = sp.get("pageSize") ?? String(DEFAULT_PAGE_SIZE);
-  const activeFilters = FILTER_KEYS.filter((k) => sp.get(k)).length;
+  const view = searchParams.get("view") === "tabela" ? "tabela" : "cards";
+  const sortBy = searchParams.get("sortBy") ?? DEFAULT_SORT;
+  const sortDir = searchParams.get("sortDir") ?? DEFAULT_DIR;
+  const pageSize = searchParams.get("pageSize") ?? String(DEFAULT_PAGE_SIZE);
+  const activeFilters = FILTER_KEYS.filter((key) => searchParams.get(key)).length;
 
-  const patch = (changes: Record<string, string | null>, resetPage = true) =>
-    setSp((prev) => {
-      const n = new URLSearchParams(prev);
-      for (const [k, v] of Object.entries(changes)) v === null ? n.delete(k) : n.set(k, v);
-      if (resetPage) n.delete("page");
-      return n;
+  const patchParams = (changes: Record<string, string | null>, resetPage = true) =>
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) next.delete(key); else next.set(key, value);
+      }
+      if (resetPage) next.delete("page");
+      return next;
     });
 
   useEffect(() => {
@@ -43,7 +46,7 @@ export function CatalogPage() {
     return () => { document.body.style.overflow = ""; };
   }, [filtersOpen]);
 
-  const data = q.data;
+  const data = searchQuery.data;
   return (
     <section className="page catalog">
       <header className="catalog-head">
@@ -73,13 +76,13 @@ export function CatalogPage() {
             </button>
             <label className="select">
               <span>Ordenar por</span>
-              <select value={sortBy} onChange={(e) => patch({ sortBy: e.target.value })}>
-                {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              <select value={sortBy} onChange={(event) => patchParams({ sortBy: event.target.value })}>
+                {SORTS.map((sort) => <option key={sort.value} value={sort.value}>{sort.label}</option>)}
               </select>
             </label>
             <button
               className="btn btn--ghost dir-btn"
-              onClick={() => patch({ sortDir: sortDir === "asc" ? "desc" : "asc" })}
+              onClick={() => patchParams({ sortDir: sortDir === "asc" ? "desc" : "asc" })}
               aria-label={sortDir === "asc" ? "Ordem crescente; trocar para decrescente" : "Ordem decrescente; trocar para crescente"}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" className={sortDir === "asc" ? "flip" : ""}><path d="M12 5v14M6 13l6 6 6-6" /></svg>
@@ -87,34 +90,34 @@ export function CatalogPage() {
             </button>
             <label className="select">
               <span>Por página</span>
-              <select value={pageSize} onChange={(e) => patch({ pageSize: e.target.value })}>
-                {["12", "24", "48", "96"].map((s) => <option key={s}>{s}</option>)}
+              <select value={pageSize} onChange={(event) => patchParams({ pageSize: event.target.value })}>
+                {PAGE_SIZES.map((size) => <option key={size}>{size}</option>)}
               </select>
             </label>
             <div className="seg" role="group" aria-label="Visualização">
-              <button aria-pressed={view === "cards"} onClick={() => patch({ view: null }, false)}>Cartões</button>
-              <button aria-pressed={view === "tabela"} onClick={() => patch({ view: "tabela" }, false)}>Tabela</button>
+              <button aria-pressed={view === "cards"} onClick={() => patchParams({ view: null }, false)}>Cartões</button>
+              <button aria-pressed={view === "tabela"} onClick={() => patchParams({ view: "tabela" }, false)}>Tabela</button>
             </div>
           </div>
 
-          {q.isError && <ErrorPanel error={q.error} onRetry={() => q.refetch()} />}
-          {q.isPending && <Loading label="Varrendo o catálogo" />}
+          {searchQuery.isError && <ErrorPanel error={searchQuery.error} onRetry={() => searchQuery.refetch()} />}
+          {searchQuery.isPending && <Loading label="Varrendo o catálogo" />}
           {data && data.items.length === 0 && (
             <div className="panel state-panel">
               <h3>Nenhum mundo com esses critérios</h3>
               <p>Filtros de faixa ignoram planetas sem a medição. Afrouxe uma faixa ou tire um filtro para ver mais resultados.</p>
-              <button className="btn btn--ghost" onClick={() => patch(Object.fromEntries(FILTER_KEYS.map((k) => [k, null])))}>Limpar filtros</button>
+              <button className="btn btn--ghost" onClick={() => patchParams(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])))}>Limpar filtros</button>
             </div>
           )}
           {data && data.items.length > 0 && (
-            <div className={q.isPlaceholderData ? "is-stale" : ""}>
+            <div className={searchQuery.isPlaceholderData ? "is-stale" : ""}>
               {view === "cards"
-                ? <div className="pgrid">{data.items.map((p) => <PlanetCard key={p.id} p={p} />)}</div>
+                ? <div className="pgrid">{data.items.map((planet) => <PlanetCard key={planet.id} planet={planet} />)}</div>
                 : <PlanetTable items={data.items} />}
               <Pagination
                 page={data.page}
                 totalPages={data.totalPages}
-                onPage={(p) => { patch({ page: String(p) }, false); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                onPage={(page) => { patchParams({ page: String(page) }, false); window.scrollTo({ top: 0, behavior: "smooth" }); }}
               />
             </div>
           )}

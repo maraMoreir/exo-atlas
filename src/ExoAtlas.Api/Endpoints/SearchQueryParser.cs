@@ -1,105 +1,144 @@
 using System.Globalization;
 using ExoAtlas.Domain.Habitability;
 using ExoAtlas.Infrastructure.Queries;
+using Microsoft.Extensions.Primitives;
 
 namespace ExoAtlas.Api.Endpoints;
 
-/// <summary>Parses and validates the list query string into an <see cref="ExoplanetSearchQuery"/>; returns field errors for a 400.</summary>
 public static class SearchQueryParser
 {
-    public static (ExoplanetSearchQuery Query, Dictionary<string, string[]> Errors) Parse(IQueryCollection qs)
+    private const int DefaultPageSize = 20;
+    private const int MaxSearchLength = 100;
+    private const string DefaultSortField = "name";
+
+    public static (ExoplanetSearchQuery Query, Dictionary<string, string[]> Errors) Parse(IQueryCollection queryString)
     {
         var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
-        int? Int(string key)
+        int? ReadInteger(string key)
         {
-            var raw = qs[key].ToString();
-            if (string.IsNullOrWhiteSpace(raw)) return null;
-            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)) return v;
-            errors[key] = [$"'{raw}' não é um inteiro válido."];
+            var rawValue = queryString[key].ToString();
+            if (string.IsNullOrWhiteSpace(rawValue)) return null;
+            if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer)) return integer;
+            errors[key] = [$"'{rawValue}' não é um inteiro válido."];
             return null;
-        }
-        double? Num(string key)
-        {
-            var raw = qs[key].ToString();
-            if (string.IsNullOrWhiteSpace(raw)) return null;
-            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v)) return v;
-            errors[key] = [$"'{raw}' não é um número válido."];
-            return null;
-        }
-        List<string> List(string key) =>
-            qs[key].SelectMany(v => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
-        void Range(string minKey, double? min, string maxKey, double? max)
-        {
-            if (min is { } a && max is { } b && a > b) errors[minKey] = [$"{minKey} deve ser menor ou igual a {maxKey}."];
         }
 
-        var page = Int("page") ?? 1;
+        double? ReadNumber(string key)
+        {
+            var rawValue = queryString[key].ToString();
+            if (string.IsNullOrWhiteSpace(rawValue)) return null;
+            if (double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)) return number;
+            errors[key] = [$"'{rawValue}' não é um número válido."];
+            return null;
+        }
+
+        List<string> ReadList(string key) =>
+            queryString[key]
+                .SelectMany(rawValue => (rawValue ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .ToList();
+
+        void ValidateRange<TValue>(string minKey, TValue? minimum, string maxKey, TValue? maximum) where TValue : struct, IComparable<TValue>
+        {
+            if (minimum is { } lower && maximum is { } upper && lower.CompareTo(upper) > 0)
+                errors[minKey] = [$"{minKey} deve ser menor ou igual a {maxKey}."];
+        }
+
+        var page = ReadInteger("page") ?? 1;
         if (page < 1) errors["page"] = ["page deve ser >= 1."];
-        var pageSize = Int("pageSize") ?? 20;
-        if (pageSize is < 1 or > ExoplanetSearchQuery.MaxPageSize) errors["pageSize"] = [$"pageSize deve estar entre 1 e {ExoplanetSearchQuery.MaxPageSize}."];
 
-        var sortBy = qs["sortBy"].ToString();
-        if (string.IsNullOrWhiteSpace(sortBy)) sortBy = "name";
-        var canonicalSort = ExoplanetSearchQuery.SortFields.FirstOrDefault(f => f.Equals(sortBy, StringComparison.OrdinalIgnoreCase));
-        if (canonicalSort is null) errors["sortBy"] = [$"Valores aceitos: {string.Join(", ", ExoplanetSearchQuery.SortFields)}."];
+        var pageSize = ReadInteger("pageSize") ?? DefaultPageSize;
+        if (pageSize is < 1 or > ExoplanetSearchQuery.MaxPageSize)
+            errors["pageSize"] = [$"pageSize deve estar entre 1 e {ExoplanetSearchQuery.MaxPageSize}."];
 
-        var sortDirRaw = qs["sortDir"].ToString();
-        var sortDir = SortDirection.Asc;
-        if (!string.IsNullOrWhiteSpace(sortDirRaw) && !Enum.TryParse(sortDirRaw, ignoreCase: true, out sortDir))
-            errors["sortDir"] = ["Valores aceitos: asc, desc."];
-
-        var unitRaw = qs["distanceUnit"].ToString().ToLowerInvariant();
-        var unit = unitRaw switch
-        {
-            "" or "ly" or "lightyears" => DistanceUnit.LightYears,
-            "pc" or "parsecs" => DistanceUnit.Parsecs,
-            _ => (DistanceUnit?)null,
-        };
-        if (unit is null) errors["distanceUnit"] = ["Valores aceitos: ly, pc."];
-
-        var classes = new List<HabitabilityClass>();
-        foreach (var c in List("habitability"))
-        {
-            if (HabitabilityClassExtensions.TryParseLoose(c, out var hc)) classes.Add(hc);
-            else errors["habitability"] = ["Valores aceitos: High, Moderate, Low, InsufficientData."];
-        }
+        var sortBy = ParseSortField(queryString["sortBy"], errors);
+        var sortDirection = ParseSortDirection(queryString["sortDir"], errors);
+        var distanceUnit = ParseDistanceUnit(queryString["distanceUnit"], errors);
+        var habitabilityClasses = ParseHabitabilityClasses(ReadList("habitability"), errors);
 
         var query = new ExoplanetSearchQuery
         {
             Page = page,
             PageSize = pageSize,
-            SortBy = canonicalSort ?? "name",
-            SortDir = sortDir,
-            Search = qs["search"].ToString() is { Length: > 0 } s ? s[..Math.Min(s.Length, 100)] : null,
-            MinRadius = Num("minRadius"),
-            MaxRadius = Num("maxRadius"),
-            MinMass = Num("minMass"),
-            MaxMass = Num("maxMass"),
-            MinPeriod = Num("minPeriod"),
-            MaxPeriod = Num("maxPeriod"),
-            MinTemperature = Num("minTemp"),
-            MaxTemperature = Num("maxTemp"),
-            MinDistance = Num("minDistance"),
-            MaxDistance = Num("maxDistance"),
-            DistanceUnit = unit ?? DistanceUnit.LightYears,
-            MinHabitability = Num("minHabitability"),
-            MaxHabitability = Num("maxHabitability"),
-            MinDiscoveryYear = Int("minDiscoveryYear"),
-            MaxDiscoveryYear = Int("maxDiscoveryYear"),
-            DiscoveryMethods = List("discoveryMethod"),
-            HabitabilityClasses = classes.Distinct().ToList(),
-            SpectralClasses = List("spectralClass"),
+            SortBy = sortBy,
+            SortDir = sortDirection,
+            Search = queryString["search"].ToString() is { Length: > 0 } search ? search[..Math.Min(search.Length, MaxSearchLength)] : null,
+            MinRadius = ReadNumber("minRadius"),
+            MaxRadius = ReadNumber("maxRadius"),
+            MinMass = ReadNumber("minMass"),
+            MaxMass = ReadNumber("maxMass"),
+            MinPeriod = ReadNumber("minPeriod"),
+            MaxPeriod = ReadNumber("maxPeriod"),
+            MinTemperature = ReadNumber("minTemp"),
+            MaxTemperature = ReadNumber("maxTemp"),
+            MinDistance = ReadNumber("minDistance"),
+            MaxDistance = ReadNumber("maxDistance"),
+            DistanceUnit = distanceUnit,
+            MinHabitability = ReadNumber("minHabitability"),
+            MaxHabitability = ReadNumber("maxHabitability"),
+            MinDiscoveryYear = ReadInteger("minDiscoveryYear"),
+            MaxDiscoveryYear = ReadInteger("maxDiscoveryYear"),
+            DiscoveryMethods = ReadList("discoveryMethod"),
+            HabitabilityClasses = habitabilityClasses,
+            SpectralClasses = ReadList("spectralClass"),
         };
 
-        Range("minRadius", query.MinRadius, "maxRadius", query.MaxRadius);
-        Range("minMass", query.MinMass, "maxMass", query.MaxMass);
-        Range("minPeriod", query.MinPeriod, "maxPeriod", query.MaxPeriod);
-        Range("minTemp", query.MinTemperature, "maxTemp", query.MaxTemperature);
-        Range("minDistance", query.MinDistance, "maxDistance", query.MaxDistance);
-        Range("minHabitability", query.MinHabitability, "maxHabitability", query.MaxHabitability);
-        Range("minDiscoveryYear", query.MinDiscoveryYear, "maxDiscoveryYear", query.MaxDiscoveryYear);
+        ValidateRange("minRadius", query.MinRadius, "maxRadius", query.MaxRadius);
+        ValidateRange("minMass", query.MinMass, "maxMass", query.MaxMass);
+        ValidateRange("minPeriod", query.MinPeriod, "maxPeriod", query.MaxPeriod);
+        ValidateRange("minTemp", query.MinTemperature, "maxTemp", query.MaxTemperature);
+        ValidateRange("minDistance", query.MinDistance, "maxDistance", query.MaxDistance);
+        ValidateRange("minHabitability", query.MinHabitability, "maxHabitability", query.MaxHabitability);
+        ValidateRange("minDiscoveryYear", query.MinDiscoveryYear, "maxDiscoveryYear", query.MaxDiscoveryYear);
 
         return (query, errors);
+    }
+
+    private static string ParseSortField(StringValues rawValue, Dictionary<string, string[]> errors)
+    {
+        var requested = rawValue.ToString();
+        if (string.IsNullOrWhiteSpace(requested)) return DefaultSortField;
+
+        var canonical = ExoplanetSearchQuery.SortFields.FirstOrDefault(field => field.Equals(requested, StringComparison.OrdinalIgnoreCase));
+        if (canonical is null)
+            errors["sortBy"] = [$"Valores aceitos: {string.Join(", ", ExoplanetSearchQuery.SortFields)}."];
+        return canonical ?? DefaultSortField;
+    }
+
+    private static SortDirection ParseSortDirection(StringValues rawValue, Dictionary<string, string[]> errors)
+    {
+        var requested = rawValue.ToString();
+        if (string.IsNullOrWhiteSpace(requested)) return SortDirection.Asc;
+        if (Enum.TryParse<SortDirection>(requested, ignoreCase: true, out var direction) && Enum.IsDefined(direction)) return direction;
+
+        errors["sortDir"] = ["Valores aceitos: asc, desc."];
+        return SortDirection.Asc;
+    }
+
+    private static DistanceUnit ParseDistanceUnit(StringValues rawValue, Dictionary<string, string[]> errors)
+    {
+        switch (rawValue.ToString().ToLowerInvariant())
+        {
+            case "" or "ly" or "lightyears":
+                return DistanceUnit.LightYears;
+            case "pc" or "parsecs":
+                return DistanceUnit.Parsecs;
+            default:
+                errors["distanceUnit"] = ["Valores aceitos: ly, pc."];
+                return DistanceUnit.LightYears;
+        }
+    }
+
+    private static List<HabitabilityClass> ParseHabitabilityClasses(List<string> rawValues, Dictionary<string, string[]> errors)
+    {
+        var classes = new List<HabitabilityClass>();
+        foreach (var rawValue in rawValues)
+        {
+            if (HabitabilityClassExtensions.TryParseLoose(rawValue, out var habitabilityClass))
+                classes.Add(habitabilityClass);
+            else
+                errors["habitability"] = ["Valores aceitos: High, Moderate, Low, InsufficientData."];
+        }
+        return classes.Distinct().ToList();
     }
 }

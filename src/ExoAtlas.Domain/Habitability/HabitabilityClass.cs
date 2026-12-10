@@ -12,7 +12,6 @@ public static class HabitabilityClassExtensions
 {
     extension(HabitabilityClass value)
     {
-        /// <summary>Human-readable label; missing critical variables are reported as "Insufficient Data".</summary>
         public string Label => value switch
         {
             HabitabilityClass.InsufficientData => "Insufficient Data",

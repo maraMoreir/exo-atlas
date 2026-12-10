@@ -19,11 +19,12 @@ import { starColor } from "../lib/star";
 export function PlanetPage() {
   const rawId = useParams().id;
   const id = Number(rawId);
-  const q = useQuery({ queryKey: ["planet", id], queryFn: ({ signal }) => api.get(id, signal), enabled: Number.isInteger(id) });
+  const planetQuery = useQuery({ queryKey: ["planet", id], queryFn: ({ signal }) => api.get(id, signal), enabled: Number.isInteger(id) });
+  const planet = planetQuery.data;
 
-  useEffect(() => { if (q.data) document.title = `${q.data.name} · ExoAtlas`; }, [q.data]);
+  useEffect(() => { if (planet) document.title = `${planet.name} · ExoAtlas`; }, [planet]);
 
-  if (!Number.isInteger(id) || (q.error instanceof ApiError && q.error.status === 404))
+  if (!Number.isInteger(id) || (planetQuery.error instanceof ApiError && planetQuery.error.status === 404))
     return (
       <section className="page narrow">
         <h1 className="display display--md">Planeta não encontrado</h1>
@@ -31,9 +32,9 @@ export function PlanetPage() {
         <Link className="btn btn--accent" to="/catalogo">Voltar ao catálogo</Link>
       </section>
     );
-  if (q.isError) return <section className="page"><ErrorPanel error={q.error} onRetry={() => q.refetch()} /></section>;
-  if (!q.data) return <section className="page"><Loading label="Aproximando do planeta" /></section>;
-  return <PlanetView p={q.data} />;
+  if (planetQuery.isError) return <section className="page"><ErrorPanel error={planetQuery.error} onRetry={() => planetQuery.refetch()} /></section>;
+  if (!planet) return <section className="page"><Loading label="Aproximando do planeta" /></section>;
+  return <PlanetView planet={planet} />;
 }
 
 function Stat({ label, value, unit, note, derived }: { label: string; value: string; unit?: string; note?: string; derived?: boolean }) {
@@ -46,35 +47,38 @@ function Stat({ label, value, unit, note, derived }: { label: string; value: str
   );
 }
 
-function PlanetView({ p }: { p: ExoplanetDetail }) {
-  const m = p.measurements;
-  const s = p.hostStar;
-  const look = planetLook(p.id, m.equilibriumTempK, m.radiusEarth, m.massEarth);
-  const d = new Set(m.derivedFields);
-  const celsius = kelvinToCelsius(m.equilibriumTempK);
-  const picked = { id: p.id, name: p.name, radiusEarth: m.radiusEarth, equilibriumTempK: m.equilibriumTempK };
+const JUPITER_RADIUS_EARTH = 11.21;
+const LINEUP_MAX_PX = 220;
 
-  // scale bodies linearly by radius against Jupiter (11.2 R⊕) for the size line-up
-  const big = Math.max(11.21, m.radiusEarth ?? 0);
-  const px = (r: number) => Math.max(4, (r / big) * 220);
+function PlanetView({ planet }: { planet: ExoplanetDetail }) {
+  const measurements = planet.measurements;
+  const star = planet.hostStar;
+  const comparison = planet.comparison;
+  const look = planetLook(planet.id, measurements.equilibriumTempK, measurements.radiusEarth, measurements.massEarth);
+  const derived = new Set(measurements.derivedFields);
+  const celsius = kelvinToCelsius(measurements.equilibriumTempK);
+  const picked = { id: planet.id, name: planet.name, radiusEarth: measurements.radiusEarth, equilibriumTempK: measurements.equilibriumTempK };
+
+  const largestRadius = Math.max(JUPITER_RADIUS_EARTH, measurements.radiusEarth ?? 0);
+  const lineupSize = (radiusEarth: number) => Math.max(4, (radiusEarth / largestRadius) * LINEUP_MAX_PX);
 
   return (
     <article className="planet-page">
       <header className="phero">
-        <div className="phero-visual" style={{ "--star": starColor(s.effectiveTempK) } as React.CSSProperties}>
+        <div className="phero-visual" style={{ "--star": starColor(star.effectiveTempK) } as React.CSSProperties}>
           <div className="phero-starlight" aria-hidden="true" />
-          <Planet id={p.id} tempK={m.equilibriumTempK} radiusEarth={m.radiusEarth} massEarth={m.massEarth} size={340} spin className="phero-planet" />
+          <Planet id={planet.id} tempK={measurements.equilibriumTempK} radiusEarth={measurements.radiusEarth} massEarth={measurements.massEarth} size={340} spin className="phero-planet" />
         </div>
         <div className="phero-copy">
           <Link to="/catalogo" className="back">Catálogo</Link>
-          <h1 className={`display display--lg ${p.name.length > 9 ? "display--long" : ""}`}>{p.name}</h1>
+          <h1 className={`display display--lg ${planet.name.length > 9 ? "display--long" : ""}`}>{planet.name}</h1>
           <p className="lede">
-            {look.kind} orbitando {s.name}
-            {s.spectralType ? `, uma estrela ${s.spectralType}` : ""}, a {num(m.distanceLightYears)} anos-luz da Terra.
-            {p.discoveryYear && <> Descoberto em {p.discoveryYear} por {methodLabel(p.discoveryMethod).toLowerCase()}{p.discoveryFacility ? ` (${p.discoveryFacility})` : ""}.</>}
+            {look.kind} orbitando {star.name}
+            {star.spectralType ? `, uma estrela ${star.spectralType}` : ""}, a {num(measurements.distanceLightYears)} anos-luz da Terra.
+            {planet.discoveryYear && <> Descoberto em {planet.discoveryYear} por {methodLabel(planet.discoveryMethod).toLowerCase()}{planet.discoveryFacility ? ` (${planet.discoveryFacility})` : ""}.</>}
           </p>
           <div className="phero-actions">
-            <HabBadge cls={p.habitability.class} score={p.habitability.score} />
+            <HabBadge cls={planet.habitability.class} score={planet.habitability.score} />
             <CompareToggle planet={picked} />
           </div>
         </div>
@@ -83,45 +87,45 @@ function PlanetView({ p }: { p: ExoplanetDetail }) {
       <section className="page psection">
         <h2 className="display display--sm">Medições</h2>
         <dl className="stats">
-          <Stat label="Raio" value={num(m.radiusEarth)} unit="R⊕" derived={d.has("radius")} note={m.radiusEarth !== null ? `${ratio(p.comparison.radius.vsJupiter)} o de Júpiter` : "sem medição no arquivo"} />
-          <Stat label="Massa" value={num(m.massEarth)} unit="M⊕" derived={d.has("mass")} note={m.massEarth !== null ? `${ratio(p.comparison.mass.vsJupiter)} a de Júpiter` : "sem medição no arquivo"} />
-          <Stat label="Temperatura de equilíbrio" value={num(m.equilibriumTempK, 0)} unit="K" derived={d.has("equilibriumTemperature")} note={celsius !== null ? `cerca de ${num(celsius, 0)} °C` : undefined} />
-          <Stat label="Fluxo estelar" value={num(m.insolationEarth)} unit="S⊕" derived={d.has("insolation")} note="energia recebida, Terra = 1" />
-          <Stat label="Período orbital" value={num(m.orbitalPeriodDays)} unit="dias" note={m.orbitalPeriodDays !== null ? `${ratio(p.comparison.orbitalPeriod.vsEarth)} o ano terrestre` : undefined} />
-          <Stat label="Semi-eixo maior" value={num(m.semiMajorAxisAu)} unit="UA" derived={d.has("semiMajorAxis")} note="distância média até a estrela" />
-          <Stat label="Excentricidade" value={num(m.eccentricity)} note="0 é uma órbita circular" />
-          <Stat label="Distância" value={num(m.distanceLightYears)} unit="al" note={`${num(m.distanceParsecs)} parsecs`} />
+          <Stat label="Raio" value={num(measurements.radiusEarth)} unit="R⊕" derived={derived.has("radius")} note={measurements.radiusEarth !== null ? `${ratio(comparison.radius.vsJupiter)} o de Júpiter` : "sem medição no arquivo"} />
+          <Stat label="Massa" value={num(measurements.massEarth)} unit="M⊕" derived={derived.has("mass")} note={measurements.massEarth !== null ? `${ratio(comparison.mass.vsJupiter)} a de Júpiter` : "sem medição no arquivo"} />
+          <Stat label="Temperatura de equilíbrio" value={num(measurements.equilibriumTempK, 0)} unit="K" derived={derived.has("equilibriumTemperature")} note={celsius !== null ? `cerca de ${num(celsius, 0)} °C` : undefined} />
+          <Stat label="Fluxo estelar" value={num(measurements.insolationEarth)} unit="S⊕" derived={derived.has("insolation")} note="energia recebida, Terra = 1" />
+          <Stat label="Período orbital" value={num(measurements.orbitalPeriodDays)} unit="dias" note={measurements.orbitalPeriodDays !== null ? `${ratio(comparison.orbitalPeriod.vsEarth)} o ano terrestre` : undefined} />
+          <Stat label="Semi-eixo maior" value={num(measurements.semiMajorAxisAu)} unit="UA" derived={derived.has("semiMajorAxis")} note="distância média até a estrela" />
+          <Stat label="Excentricidade" value={num(measurements.eccentricity)} note="0 é uma órbita circular" />
+          <Stat label="Distância" value={num(measurements.distanceLightYears)} unit="al" note={`${num(measurements.distanceParsecs)} parsecs`} />
         </dl>
-        {m.derivedFields.length > 0 && <p className="footnote">Valores estimados a partir de outras medições: {m.derivedFields.map(fieldLabel).join(", ")}.</p>}
+        {measurements.derivedFields.length > 0 && <p className="footnote">Valores estimados a partir de outras medições: {measurements.derivedFields.map(fieldLabel).join(", ")}.</p>}
       </section>
 
       <section className="page psection psection--split">
         <div>
           <h2 className="display display--sm">Habitabilidade</h2>
-          <HabGauge h={p.habitability} disclaimer={p.habitabilityDisclaimer} />
+          <HabGauge habitability={planet.habitability} disclaimer={planet.habitabilityDisclaimer} />
         </div>
         <div>
           <h2 className="display display--sm">Sistema</h2>
-          <OrbitDiagram id={p.id} name={p.name} semiMajorAxisAu={m.semiMajorAxisAu} periodDays={m.orbitalPeriodDays}
-            luminositySun={s.luminositySun} teff={s.effectiveTempK} tempK={m.equilibriumTempK} radiusEarth={m.radiusEarth} />
+          <OrbitDiagram id={planet.id} name={planet.name} semiMajorAxisAu={measurements.semiMajorAxisAu} periodDays={measurements.orbitalPeriodDays}
+            luminositySun={star.luminositySun} starTempK={star.effectiveTempK} tempK={measurements.equilibriumTempK} radiusEarth={measurements.radiusEarth} />
         </div>
       </section>
 
       <section className="page psection">
         <h2 className="display display--sm">Ao lado da Terra e de Júpiter</h2>
-        <div className="lineup" role="img" aria-label={`Tamanho de ${p.name} comparado à Terra e a Júpiter`}>
+        <div className="lineup" role="img" aria-label={`Tamanho de ${planet.name} comparado à Terra e a Júpiter`}>
           <figure>
-            <div className="lineup-body lineup-earth" style={{ width: px(1), height: px(1) }} />
+            <div className="lineup-body lineup-earth" style={{ width: lineupSize(1), height: lineupSize(1) }} />
             <figcaption>Terra<small>1 R⊕</small></figcaption>
           </figure>
           <figure>
-            {m.radiusEarth !== null
-              ? <Planet id={p.id} tempK={m.equilibriumTempK} radiusEarth={m.radiusEarth} size={px(m.radiusEarth)} />
+            {measurements.radiusEarth !== null
+              ? <Planet id={planet.id} tempK={measurements.equilibriumTempK} radiusEarth={measurements.radiusEarth} size={lineupSize(measurements.radiusEarth)} />
               : <div className="lineup-unknown" style={{ width: 80, height: 80 }}>?</div>}
-            <figcaption>{p.name}<small>{m.radiusEarth !== null ? `${num(m.radiusEarth)} R⊕` : "raio desconhecido"}</small></figcaption>
+            <figcaption>{planet.name}<small>{measurements.radiusEarth !== null ? `${num(measurements.radiusEarth)} R⊕` : "raio desconhecido"}</small></figcaption>
           </figure>
           <figure>
-            <div className="lineup-body lineup-jupiter" style={{ width: px(11.21), height: px(11.21) }} />
+            <div className="lineup-body lineup-jupiter" style={{ width: lineupSize(JUPITER_RADIUS_EARTH), height: lineupSize(JUPITER_RADIUS_EARTH) }} />
             <figcaption>Júpiter<small>11,2 R⊕</small></figcaption>
           </figure>
         </div>
@@ -129,18 +133,18 @@ function PlanetView({ p }: { p: ExoplanetDetail }) {
 
       <section className="page psection">
         <h2 className="display display--sm">Estrela hospedeira</h2>
-        <div className="starcard" style={{ "--star": starColor(s.effectiveTempK) } as React.CSSProperties}>
+        <div className="starcard" style={{ "--star": starColor(star.effectiveTempK) } as React.CSSProperties}>
           <div className="starcard-orb" aria-hidden="true" />
           <div>
-            <h3>{s.name}</h3>
-            <p className="pcard-sub">{s.spectralType ?? "Tipo espectral desconhecido"}{s.planetsInSystem ? `, ${s.planetsInSystem} ${s.planetsInSystem === 1 ? "planeta conhecido" : "planetas conhecidos"}` : ""}{s.starsInSystem && s.starsInSystem > 1 ? ` em sistema de ${s.starsInSystem} estrelas` : ""}</p>
+            <h3>{star.name}</h3>
+            <p className="pcard-sub">{star.spectralType ?? "Tipo espectral desconhecido"}{star.planetsInSystem ? `, ${star.planetsInSystem} ${star.planetsInSystem === 1 ? "planeta conhecido" : "planetas conhecidos"}` : ""}{star.starsInSystem && star.starsInSystem > 1 ? ` em sistema de ${star.starsInSystem} estrelas` : ""}</p>
             <dl className="stats stats--compact">
-              <Stat label="Temperatura" value={num(s.effectiveTempK, 0)} unit="K" note="Sol ≈ 5.772 K" />
-              <Stat label="Raio" value={num(s.radiusSun)} unit="R☉" />
-              <Stat label="Massa" value={num(s.massSun)} unit="M☉" />
-              <Stat label="Luminosidade" value={num(s.luminositySun)} unit="L☉" derived={d.has("stellarLuminosity")} />
-              <Stat label="Metalicidade" value={num(s.metallicity)} unit="dex" />
-              <Stat label="Coordenadas" value={s.rightAscensionDeg !== null ? `${num(s.rightAscensionDeg)}°, ${num(s.declinationDeg)}°` : "—"} note="ascensão reta, declinação" />
+              <Stat label="Temperatura" value={num(star.effectiveTempK, 0)} unit="K" note="Sol ≈ 5.772 K" />
+              <Stat label="Raio" value={num(star.radiusSun)} unit="R☉" />
+              <Stat label="Massa" value={num(star.massSun)} unit="M☉" />
+              <Stat label="Luminosidade" value={num(star.luminositySun)} unit="L☉" derived={derived.has("stellarLuminosity")} />
+              <Stat label="Metalicidade" value={num(star.metallicity)} unit="dex" />
+              <Stat label="Coordenadas" value={star.rightAscensionDeg !== null ? `${num(star.rightAscensionDeg)}°, ${num(star.declinationDeg)}°` : "—"} note="ascensão reta, declinação" />
             </dl>
           </div>
         </div>
@@ -149,7 +153,7 @@ function PlanetView({ p }: { p: ExoplanetDetail }) {
       <section className="page psection">
         <h2 className="display display--sm">Imagens da NASA</h2>
         <p className="footnote footnote--top">Nenhum exoplaneta foi fotografado em detalhe. Estas imagens mostram as missões e telescópios ligados a esta descoberta, além de ilustrações.</p>
-        <MediaGallery media={p.media} />
+        <MediaGallery media={planet.media} />
       </section>
     </article>
   );

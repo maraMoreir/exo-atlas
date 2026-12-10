@@ -6,161 +6,214 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ExoAtlas.Infrastructure.Queries;
 
-public sealed class ExoplanetQueryService(ExoAtlasDbContext db)
+public sealed class ExoplanetQueryService(ExoAtlasDbContext dbContext)
 {
-    public async Task<PagedResult<ExoplanetListItem>> SearchAsync(ExoplanetSearchQuery q, CancellationToken ct)
+    public async Task<PagedResult<ExoplanetListItem>> SearchAsync(ExoplanetSearchQuery searchQuery, CancellationToken cancellationToken)
     {
-        var query = ApplyFilters(db.Exoplanets.AsNoTracking(), q);
-        var total = await query.CountAsync(ct);
+        var filtered = ApplyFilters(dbContext.Exoplanets.AsNoTracking(), searchQuery);
+        var totalCount = await filtered.CountAsync(cancellationToken);
 
-        var page = await ApplySort(query, q.SortBy, q.SortDir == SortDirection.Desc)
-            .Skip((q.Page - 1) * q.PageSize)
-            .Take(q.PageSize)
-            .Select(p => new
+        var pageRows = await ApplySort(filtered, searchQuery.SortBy, searchQuery.SortDir == SortDirection.Desc)
+            .Skip((searchQuery.Page - 1) * searchQuery.PageSize)
+            .Take(searchQuery.PageSize)
+            .Select(planet => new
             {
-                p.Id, p.Name, Host = p.HostStar.Name, p.HostStar.SpectralType, p.DiscoveryMethod, p.DiscoveryYear,
-                p.RadiusEarth, p.MassEarth, p.OrbitalPeriodDays, p.SemiMajorAxisAu, p.EquilibriumTempK, p.InsolationEarth,
-                p.DistanceLightYears, p.DistanceParsecs, p.HabitabilityValue, p.HabitabilityClass, p.RadiusVsEarth, p.MassVsEarth, p.MediaTopics,
+                planet.Id,
+                planet.Name,
+                HostStarName = planet.HostStar.Name,
+                planet.HostStar.SpectralType,
+                planet.DiscoveryMethod,
+                planet.DiscoveryYear,
+                planet.RadiusEarth,
+                planet.MassEarth,
+                planet.OrbitalPeriodDays,
+                planet.SemiMajorAxisAu,
+                planet.EquilibriumTempK,
+                planet.InsolationEarth,
+                planet.DistanceLightYears,
+                planet.DistanceParsecs,
+                planet.HabitabilityValue,
+                planet.HabitabilityClass,
+                planet.RadiusVsEarth,
+                planet.MassVsEarth,
+                planet.MediaTopics,
             })
-            .ToListAsync(ct);
+            .ToListAsync(cancellationToken);
 
-        // One extra query for card thumbnails: the top-ranked asset of each planet's primary topic.
-        var primaryTopics = page.Select(p => PrimaryTopic(p.MediaTopics)).OfType<string>().Distinct().ToList();
-        var thumbs = primaryTopics.Count == 0 ? [] : await db.MediaAssets.AsNoTracking()
-            .Where(m => m.Rank == 0 && primaryTopics.Contains(m.Topic))
-            .ToDictionaryAsync(m => m.Topic, m => m.PreviewUrl, ct);
+        var primaryTopics = pageRows.Select(row => PrimaryTopic(row.MediaTopics)).OfType<string>().Distinct().ToList();
+        var thumbnailByTopic = await LoadThumbnailsAsync(primaryTopics, cancellationToken);
 
-        var items = page.Select(p => new ExoplanetListItem(
-            p.Id, p.Name, p.Host, p.SpectralType, p.DiscoveryMethod, p.DiscoveryYear,
-            p.RadiusEarth, p.MassEarth, p.OrbitalPeriodDays, p.SemiMajorAxisAu, p.EquilibriumTempK, p.InsolationEarth,
-            p.DistanceLightYears, p.DistanceParsecs, p.HabitabilityValue, p.HabitabilityClass, p.HabitabilityClass.Label,
-            p.RadiusVsEarth, p.MassVsEarth,
-            PrimaryTopic(p.MediaTopics) is { } t && thumbs.TryGetValue(t, out var url) ? url : null)).ToList();
-
-        var totalPages = (int)Math.Ceiling(total / (double)q.PageSize);
-        return new PagedResult<ExoplanetListItem>(items, q.Page, q.PageSize, total, totalPages, q.SortBy, q.SortDir);
-    }
-
-    public async Task<ExoplanetDetail?> GetAsync(int id, int maxMedia, CancellationToken ct)
-    {
-        var p = await db.Exoplanets.AsNoTracking().Include(x => x.HostStar).SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (p is null) return null;
-
-        var topics = p.MediaTopicList;
-        var assets = topics.Count == 0 ? [] : await db.MediaAssets.AsNoTracking()
-            .Where(m => topics.Contains(m.Topic))
-            .OrderBy(m => m.Rank)
-            .Take(maxMedia * topics.Count)
-            .ToListAsync(ct);
-        // Most specific topic first (Resolve() order), then NASA relevance rank.
-        var media = assets
-            .OrderBy(m => IndexOf(topics, m.Topic)).ThenBy(m => m.Rank)
-            .Take(maxMedia)
-            .Select(m => new MediaDto(m.NasaId, m.Topic, m.Title, m.Description, m.PreviewUrl, m.DetailsUrl, m.Center, m.DateCreated))
+        var items = pageRows
+            .Select(row => new ExoplanetListItem(
+                row.Id, row.Name, row.HostStarName, row.SpectralType, row.DiscoveryMethod, row.DiscoveryYear,
+                row.RadiusEarth, row.MassEarth, row.OrbitalPeriodDays, row.SemiMajorAxisAu, row.EquilibriumTempK, row.InsolationEarth,
+                row.DistanceLightYears, row.DistanceParsecs, row.HabitabilityValue, row.HabitabilityClass, row.HabitabilityClass.Label,
+                row.RadiusVsEarth, row.MassVsEarth,
+                PrimaryTopic(row.MediaTopics) is { } topic && thumbnailByTopic.TryGetValue(topic, out var thumbnailUrl) ? thumbnailUrl : null))
             .ToList();
 
-        var s = p.HostStar;
-        return new ExoplanetDetail(
-            p.Id, p.Name, p.DiscoveryMethod, p.DiscoveryYear, p.DiscoveryFacility,
-            new MeasurementsDto(p.RadiusEarth, p.MassEarth, p.OrbitalPeriodDays, p.SemiMajorAxisAu, p.Eccentricity,
-                p.EquilibriumTempK, p.InsolationEarth, p.DistanceParsecs, p.DistanceLightYears,
-                string.IsNullOrEmpty(p.DerivedFields) ? [] : p.DerivedFields.Split(',')),
-            new HostStarDto(s.Id, s.Name, s.SpectralType, s.SpectralClass, s.EffectiveTempK, s.RadiusSun, s.MassSun, s.LuminositySun,
-                s.Metallicity, s.DistanceParsecs, s.DistanceLightYears, s.RightAscensionDeg, s.DeclinationDeg, s.StarsInSystem, s.PlanetsInSystem),
-            HabitabilityDto.From(p.Habitability),
-            HabitabilityDto.Disclaimer,
-            p.Comparison,
-            media,
-            p.SourceUpdatedAt,
-            p.ImportedAt);
+        var totalPages = (int)Math.Ceiling(totalCount / (double)searchQuery.PageSize);
+        return new PagedResult<ExoplanetListItem>(
+            items, searchQuery.Page, searchQuery.PageSize, totalCount, totalPages, searchQuery.SortBy, searchQuery.SortDir);
     }
 
-    public Task<List<Exoplanet>> GetManyAsync(IReadOnlyCollection<int> ids, CancellationToken ct) =>
-        db.Exoplanets.AsNoTracking().Include(p => p.HostStar).Where(p => ids.Contains(p.Id)).ToListAsync(ct);
-
-    internal static IQueryable<Exoplanet> ApplyFilters(IQueryable<Exoplanet> q, ExoplanetSearchQuery f)
+    public async Task<ExoplanetDetail?> GetAsync(int id, int maxMedia, CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(f.Search))
+        var planet = await dbContext.Exoplanets.AsNoTracking()
+            .Include(exoplanet => exoplanet.HostStar)
+            .SingleOrDefaultAsync(exoplanet => exoplanet.Id == id, cancellationToken);
+        if (planet is null) return null;
+
+        var media = await LoadMediaAsync(planet.MediaTopicList, maxMedia, cancellationToken);
+        var star = planet.HostStar;
+
+        return new ExoplanetDetail(
+            planet.Id, planet.Name, planet.DiscoveryMethod, planet.DiscoveryYear, planet.DiscoveryFacility,
+            new MeasurementsDto(planet.RadiusEarth, planet.MassEarth, planet.OrbitalPeriodDays, planet.SemiMajorAxisAu, planet.Eccentricity,
+                planet.EquilibriumTempK, planet.InsolationEarth, planet.DistanceParsecs, planet.DistanceLightYears,
+                string.IsNullOrEmpty(planet.DerivedFields) ? [] : planet.DerivedFields.Split(',')),
+            new HostStarDto(star.Id, star.Name, star.SpectralType, star.SpectralClass, star.EffectiveTempK, star.RadiusSun, star.MassSun,
+                star.LuminositySun, star.Metallicity, star.DistanceParsecs, star.DistanceLightYears, star.RightAscensionDeg,
+                star.DeclinationDeg, star.StarsInSystem, star.PlanetsInSystem),
+            HabitabilityDto.From(planet.Habitability),
+            HabitabilityDto.Disclaimer,
+            planet.Comparison,
+            media,
+            planet.SourceUpdatedAt,
+            planet.ImportedAt);
+    }
+
+    public Task<List<Exoplanet>> GetManyAsync(IReadOnlyCollection<int> ids, CancellationToken cancellationToken) =>
+        dbContext.Exoplanets.AsNoTracking()
+            .Include(planet => planet.HostStar)
+            .Where(planet => ids.Contains(planet.Id))
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<int>> FindMissingIdsAsync(IReadOnlyCollection<int> ids, CancellationToken cancellationToken)
+    {
+        var existingIds = await dbContext.Exoplanets.AsNoTracking()
+            .Where(planet => ids.Contains(planet.Id))
+            .Select(planet => planet.Id)
+            .ToListAsync(cancellationToken);
+        return ids.Except(existingIds).ToList();
+    }
+
+    internal static IQueryable<Exoplanet> ApplyFilters(IQueryable<Exoplanet> query, ExoplanetSearchQuery filter)
+    {
+        if (!string.IsNullOrWhiteSpace(filter.Search))
         {
-            var term = f.Search.Trim().ToLowerInvariant();
-            q = q.Where(p => p.SearchName.Contains(term) || p.HostStar.Name.ToLower().Contains(term));
+            var term = filter.Search.Trim().ToLowerInvariant();
+            query = query.Where(planet => planet.SearchName.Contains(term) || planet.HostStar.Name.ToLower().Contains(term));
         }
 
-        // A range filter only matches planets whose value is known (null never satisfies a bound).
-        if (f.MinRadius is { } r0) q = q.Where(p => p.RadiusEarth >= r0);
-        if (f.MaxRadius is { } r1) q = q.Where(p => p.RadiusEarth <= r1);
-        if (f.MinMass is { } m0) q = q.Where(p => p.MassEarth >= m0);
-        if (f.MaxMass is { } m1) q = q.Where(p => p.MassEarth <= m1);
-        if (f.MinPeriod is { } o0) q = q.Where(p => p.OrbitalPeriodDays >= o0);
-        if (f.MaxPeriod is { } o1) q = q.Where(p => p.OrbitalPeriodDays <= o1);
-        if (f.MinTemperature is { } t0) q = q.Where(p => p.EquilibriumTempK >= t0);
-        if (f.MaxTemperature is { } t1) q = q.Where(p => p.EquilibriumTempK <= t1);
-        if (f.DistanceUnit == DistanceUnit.Parsecs)
+        if (filter.MinRadius is { } minRadius) query = query.Where(planet => planet.RadiusEarth >= minRadius);
+        if (filter.MaxRadius is { } maxRadius) query = query.Where(planet => planet.RadiusEarth <= maxRadius);
+        if (filter.MinMass is { } minMass) query = query.Where(planet => planet.MassEarth >= minMass);
+        if (filter.MaxMass is { } maxMass) query = query.Where(planet => planet.MassEarth <= maxMass);
+        if (filter.MinPeriod is { } minPeriod) query = query.Where(planet => planet.OrbitalPeriodDays >= minPeriod);
+        if (filter.MaxPeriod is { } maxPeriod) query = query.Where(planet => planet.OrbitalPeriodDays <= maxPeriod);
+        if (filter.MinTemperature is { } minTemperature) query = query.Where(planet => planet.EquilibriumTempK >= minTemperature);
+        if (filter.MaxTemperature is { } maxTemperature) query = query.Where(planet => planet.EquilibriumTempK <= maxTemperature);
+        if (filter.DistanceUnit == DistanceUnit.Parsecs)
         {
-            if (f.MinDistance is { } d0) q = q.Where(p => p.DistanceParsecs >= d0);
-            if (f.MaxDistance is { } d1) q = q.Where(p => p.DistanceParsecs <= d1);
+            if (filter.MinDistance is { } minParsecs) query = query.Where(planet => planet.DistanceParsecs >= minParsecs);
+            if (filter.MaxDistance is { } maxParsecs) query = query.Where(planet => planet.DistanceParsecs <= maxParsecs);
         }
         else
         {
-            if (f.MinDistance is { } d0) q = q.Where(p => p.DistanceLightYears >= d0);
-            if (f.MaxDistance is { } d1) q = q.Where(p => p.DistanceLightYears <= d1);
+            if (filter.MinDistance is { } minLightYears) query = query.Where(planet => planet.DistanceLightYears >= minLightYears);
+            if (filter.MaxDistance is { } maxLightYears) query = query.Where(planet => planet.DistanceLightYears <= maxLightYears);
         }
-        if (f.MinHabitability is { } h0) q = q.Where(p => p.HabitabilityValue >= h0);
-        if (f.MaxHabitability is { } h1) q = q.Where(p => p.HabitabilityValue <= h1);
-        if (f.MinDiscoveryYear is { } y0) q = q.Where(p => p.DiscoveryYear >= y0);
-        if (f.MaxDiscoveryYear is { } y1) q = q.Where(p => p.DiscoveryYear <= y1);
+        if (filter.MinHabitability is { } minHabitability) query = query.Where(planet => planet.HabitabilityValue >= minHabitability);
+        if (filter.MaxHabitability is { } maxHabitability) query = query.Where(planet => planet.HabitabilityValue <= maxHabitability);
+        if (filter.MinDiscoveryYear is { } minYear) query = query.Where(planet => planet.DiscoveryYear >= minYear);
+        if (filter.MaxDiscoveryYear is { } maxYear) query = query.Where(planet => planet.DiscoveryYear <= maxYear);
 
-        if (f.DiscoveryMethods.Count > 0)
+        if (filter.DiscoveryMethods.Count > 0)
         {
-            var methods = f.DiscoveryMethods.Select(m => m.ToLowerInvariant()).ToList();
-            q = q.Where(p => p.DiscoveryMethod != null && methods.Contains(p.DiscoveryMethod.ToLower()));
+            var methods = filter.DiscoveryMethods.Select(method => method.ToLowerInvariant()).ToList();
+            query = query.Where(planet => planet.DiscoveryMethod != null && methods.Contains(planet.DiscoveryMethod.ToLower()));
         }
-        if (f.HabitabilityClasses.Count > 0)
+        if (filter.HabitabilityClasses.Count > 0)
         {
-            var classes = f.HabitabilityClasses.ToList();
-            q = q.Where(p => classes.Contains(p.HabitabilityClass));
+            var classes = filter.HabitabilityClasses.ToList();
+            query = query.Where(planet => classes.Contains(planet.HabitabilityClass));
         }
-        if (f.SpectralClasses.Count > 0)
+        if (filter.SpectralClasses.Count > 0)
         {
-            var sc = f.SpectralClasses.Select(s => s.ToUpperInvariant()).ToList();
-            q = q.Where(p => p.HostStar.SpectralClass != null && sc.Contains(p.HostStar.SpectralClass));
+            var spectralClasses = filter.SpectralClasses.Select(spectralClass => spectralClass.ToUpperInvariant()).ToList();
+            query = query.Where(planet => planet.HostStar.SpectralClass != null && spectralClasses.Contains(planet.HostStar.SpectralClass));
         }
-        return q;
+        return query;
     }
 
-    /// <summary>Whitelisted dynamic sort. Unknown values always sort last; Id is the tiebreaker for stable paging.</summary>
-    internal static IOrderedQueryable<Exoplanet> ApplySort(IQueryable<Exoplanet> q, string sortBy, bool desc)
+    /// <summary>Whitelisted dynamic sort. Unknown values always sort last; Id breaks ties for stable paging.</summary>
+    internal static IOrderedQueryable<Exoplanet> ApplySort(IQueryable<Exoplanet> query, string sortBy, bool descending)
     {
         var ordered = sortBy.ToLowerInvariant() switch
         {
-            "radius" => NullsLast(q, p => p.RadiusEarth, desc),
-            "mass" => NullsLast(q, p => p.MassEarth, desc),
-            "period" => NullsLast(q, p => p.OrbitalPeriodDays, desc),
-            "semimajoraxis" => NullsLast(q, p => p.SemiMajorAxisAu, desc),
-            "temperature" => NullsLast(q, p => p.EquilibriumTempK, desc),
-            "insolation" => NullsLast(q, p => p.InsolationEarth, desc),
-            "distance" => NullsLast(q, p => p.DistanceLightYears, desc),
-            "habitability" => NullsLast(q, p => p.HabitabilityValue, desc),
-            "discoveryyear" => NullsLast(q, p => p.DiscoveryYear, desc),
-            _ => desc ? q.OrderByDescending(p => p.Name) : q.OrderBy(p => p.Name),
+            "radius" => OrderByNullsLast(query, planet => planet.RadiusEarth, descending),
+            "mass" => OrderByNullsLast(query, planet => planet.MassEarth, descending),
+            "period" => OrderByNullsLast(query, planet => planet.OrbitalPeriodDays, descending),
+            "semimajoraxis" => OrderByNullsLast(query, planet => planet.SemiMajorAxisAu, descending),
+            "temperature" => OrderByNullsLast(query, planet => planet.EquilibriumTempK, descending),
+            "insolation" => OrderByNullsLast(query, planet => planet.InsolationEarth, descending),
+            "distance" => OrderByNullsLast(query, planet => planet.DistanceLightYears, descending),
+            "habitability" => OrderByNullsLast(query, planet => planet.HabitabilityValue, descending),
+            "discoveryyear" => OrderByNullsLast(query, planet => planet.DiscoveryYear, descending),
+            _ => descending ? query.OrderByDescending(planet => planet.Name) : query.OrderBy(planet => planet.Name),
         };
-        return ordered.ThenBy(p => p.Id);
+        return ordered.ThenBy(planet => planet.Id);
     }
 
-    private static IOrderedQueryable<Exoplanet> NullsLast<T>(IQueryable<Exoplanet> q, Expression<Func<Exoplanet, T?>> key, bool desc) where T : struct
+    private static IOrderedQueryable<Exoplanet> OrderByNullsLast<TValue>(
+        IQueryable<Exoplanet> query,
+        Expression<Func<Exoplanet, TValue?>> keySelector,
+        bool descending) where TValue : struct
     {
         var isNull = Expression.Lambda<Func<Exoplanet, bool>>(
-            Expression.Equal(key.Body, Expression.Constant(null, typeof(T?))), key.Parameters);
-        var o = q.OrderBy(isNull); // false (has value) before true (null)
-        return desc ? o.ThenByDescending(key) : o.ThenBy(key);
+            Expression.Equal(keySelector.Body, Expression.Constant(null, typeof(TValue?))),
+            keySelector.Parameters);
+        var knownValuesFirst = query.OrderBy(isNull);
+        return descending ? knownValuesFirst.ThenByDescending(keySelector) : knownValuesFirst.ThenBy(keySelector);
     }
 
-    private static string? PrimaryTopic(string? topics) =>
-        string.IsNullOrEmpty(topics) ? null : topics.Split(',', 2)[0];
-
-    private static int IndexOf(IReadOnlyList<string> list, string value)
+    private async Task<Dictionary<string, string?>> LoadThumbnailsAsync(List<string> topics, CancellationToken cancellationToken)
     {
-        for (var i = 0; i < list.Count; i++) if (list[i] == value) return i;
+        if (topics.Count == 0) return [];
+        return await dbContext.MediaAssets.AsNoTracking()
+            .Where(asset => asset.Rank == 0 && topics.Contains(asset.Topic))
+            .ToDictionaryAsync(asset => asset.Topic, asset => asset.PreviewUrl, cancellationToken);
+    }
+
+    private async Task<List<MediaDto>> LoadMediaAsync(IReadOnlyList<string> topics, int maxMedia, CancellationToken cancellationToken)
+    {
+        if (topics.Count == 0) return [];
+
+        var assets = await dbContext.MediaAssets.AsNoTracking()
+            .Where(asset => topics.Contains(asset.Topic))
+            .OrderBy(asset => asset.Rank)
+            .Take(maxMedia * topics.Count)
+            .ToListAsync(cancellationToken);
+
+        return assets
+            .OrderBy(asset => TopicPriority(topics, asset.Topic))
+            .ThenBy(asset => asset.Rank)
+            .Take(maxMedia)
+            .Select(asset => new MediaDto(asset.NasaId, asset.Topic, asset.Title, asset.Description, asset.PreviewUrl,
+                asset.DetailsUrl, asset.Center, asset.DateCreated))
+            .ToList();
+    }
+
+    private static string? PrimaryTopic(string? topicsCsv) =>
+        string.IsNullOrEmpty(topicsCsv) ? null : topicsCsv.Split(',', 2)[0];
+
+    private static int TopicPriority(IReadOnlyList<string> topics, string topic)
+    {
+        for (var position = 0; position < topics.Count; position++)
+        {
+            if (topics[position] == topic) return position;
+        }
         return int.MaxValue;
     }
 }

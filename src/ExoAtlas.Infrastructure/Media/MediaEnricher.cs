@@ -9,62 +9,76 @@ namespace ExoAtlas.Infrastructure.Media;
 public sealed record MediaEnrichmentResult(int TopicsSucceeded, int TopicsFailed, int AssetsStored);
 
 /// <summary>
-/// Refreshes the cached NASA images for every media topic. A failing topic does not abort the run:
-/// it is logged (structured) and its previously cached assets are kept.
+/// Refreshes the cached NASA images of every media topic. Each topic is replaced inside a transaction,
+/// so a failing topic keeps its previous images and does not abort the others.
 /// </summary>
 public sealed class MediaEnricher(
-    ExoAtlasDbContext db,
-    INasaImageLibrary library,
+    ExoAtlasDbContext dbContext,
+    INasaImageLibrary imageLibrary,
     IOptions<NasaImageLibraryOptions> options,
-    TimeProvider clock,
+    TimeProvider timeProvider,
     ILogger<MediaEnricher> logger)
 {
-    public async Task<MediaEnrichmentResult> RefreshAsync(CancellationToken ct)
+    public async Task<MediaEnrichmentResult> RefreshAsync(CancellationToken cancellationToken)
     {
-        int ok = 0, failed = 0, stored = 0;
+        int topicsSucceeded = 0, topicsFailed = 0, assetsStored = 0;
         foreach (var topic in MediaTopics.All)
         {
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var images = await library.SearchAsync(topic.SearchQuery, options.Value.MaxAssetsPerTopic, ct);
+                var images = await imageLibrary.SearchAsync(topic.SearchQuery, options.Value.MaxAssetsPerTopic, cancellationToken);
                 if (images.Count == 0)
                 {
+                    topicsFailed++;
                     logger.LogWarning("Media enrichment returned no images for {Topic} ({Query}); keeping cached assets", topic.Key, topic.SearchQuery);
-                    failed++;
                     continue;
                 }
 
-                await db.MediaAssets.Where(m => m.Topic == topic.Key).ExecuteDeleteAsync(ct);
-                var now = clock.GetUtcNow();
-                db.MediaAssets.AddRange(images.DistinctBy(i => i.NasaId).Select((img, rank) => new MediaAsset
-                {
-                    NasaId = img.NasaId,
-                    Topic = topic.Key,
-                    Title = img.Title,
-                    Description = img.Description,
-                    PreviewUrl = img.PreviewUrl,
-                    DetailsUrl = img.DetailsUrl,
-                    Center = img.Center,
-                    DateCreated = img.DateCreated,
-                    Rank = rank,
-                    RefreshedAt = now,
-                }));
-                stored += await db.SaveChangesAsync(ct);
-                db.ChangeTracker.Clear();
-                ok++;
+                assetsStored += await ReplaceTopicAssetsAsync(topic, images, cancellationToken);
+                topicsSucceeded++;
                 logger.LogInformation("Media enrichment stored {Count} images for {Topic}", images.Count, topic.Key);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                failed++;
-                db.ChangeTracker.Clear();
-                logger.LogWarning(ex, "Media enrichment failed for {Topic} ({Query}); keeping cached assets", topic.Key, topic.SearchQuery);
+                topicsFailed++;
+                dbContext.ChangeTracker.Clear();
+                logger.LogWarning(exception, "Media enrichment failed for {Topic} ({Query}); keeping cached assets", topic.Key, topic.SearchQuery);
             }
         }
 
-        if (failed > 0)
-            logger.LogWarning("Media enrichment partially failed: {Succeeded} topics ok, {Failed} topics failed", ok, failed);
-        return new MediaEnrichmentResult(ok, failed, stored);
+        if (topicsFailed > 0)
+            logger.LogWarning("Media enrichment partially failed: {Succeeded} topics ok, {Failed} topics failed", topicsSucceeded, topicsFailed);
+        return new MediaEnrichmentResult(topicsSucceeded, topicsFailed, assetsStored);
+    }
+
+    private async Task<int> ReplaceTopicAssetsAsync(MediaTopic topic, IReadOnlyList<NasaImage> images, CancellationToken cancellationToken)
+    {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        await dbContext.MediaAssets.Where(asset => asset.Topic == topic.Key).ExecuteDeleteAsync(cancellationToken);
+
+        var refreshedAt = timeProvider.GetUtcNow();
+        var assets = images
+            .DistinctBy(image => image.NasaId)
+            .Select((image, rank) => new MediaAsset
+            {
+                NasaId = image.NasaId,
+                Topic = topic.Key,
+                Title = image.Title,
+                Description = image.Description,
+                PreviewUrl = image.PreviewUrl,
+                DetailsUrl = image.DetailsUrl,
+                Center = image.Center,
+                DateCreated = image.DateCreated,
+                Rank = rank,
+                RefreshedAt = refreshedAt,
+            });
+        dbContext.MediaAssets.AddRange(assets);
+
+        var stored = await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        dbContext.ChangeTracker.Clear();
+        return stored;
     }
 }

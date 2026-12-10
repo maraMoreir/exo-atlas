@@ -10,39 +10,44 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
 
-    builder.Services.AddSerilog((sp, lc) => lc
+    builder.Services.AddSerilog((serviceProvider, loggerConfiguration) => loggerConfiguration
         .ReadFrom.Configuration(builder.Configuration)
-        .ReadFrom.Services(sp)
+        .ReadFrom.Services(serviceProvider)
         .Enrich.FromLogContext()
         .Enrich.WithProperty("Application", "ExoAtlas.Api"));
 
-    builder.Services.ConfigureHttpJsonOptions(o =>
+    builder.Services.ConfigureHttpJsonOptions(jsonOptions =>
     {
-        o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
-        o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never; // nulls are meaningful (unknown values)
+        jsonOptions.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        jsonOptions.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
     });
     builder.Services.AddProblemDetails();
     builder.Services.AddExoAtlasPersistence(builder.Configuration);
     builder.Services.AddExoAtlasReadSide(builder.Configuration);
-    // CORS only when the frontend is served from another origin (e.g. a static host in production).
-    // Cors:AllowedOrigins = "*" or a comma-separated list; empty = no CORS (same-origin / Vite proxy in dev).
     var corsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "")
         .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    if (corsOrigins.Length > 0)
-        builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
+    var corsEnabled = corsOrigins.Length > 0;
+    if (corsEnabled)
+    {
+        builder.Services.AddCors(corsOptions => corsOptions.AddDefaultPolicy(policy =>
         {
-            if (corsOrigins.Contains("*")) p.AllowAnyOrigin(); else p.WithOrigins(corsOrigins);
-            p.WithMethods("GET", "POST").WithHeaders("Content-Type", "Accept");
+            if (corsOrigins.Contains("*"))
+                policy.AllowAnyOrigin();
+            else
+                policy.WithOrigins(corsOrigins);
+            policy.WithMethods("GET", "POST").WithHeaders("Content-Type", "Accept");
         }));
+    }
     builder.Services.AddHealthChecks().AddDbContextCheck<ExoAtlasDbContext>();
 
     var app = builder.Build();
 
     app.UseExceptionHandler();
     app.UseStatusCodePages();
-    if (corsOrigins.Length > 0) app.UseCors();
-    app.UseSerilogRequestLogging(o =>
-        o.EnrichDiagnosticContext = (ctx, http) => ctx.Set("QueryString", http.Request.QueryString.Value ?? ""));
+    if (corsEnabled) app.UseCors();
+    app.UseSerilogRequestLogging(requestLoggingOptions =>
+        requestLoggingOptions.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+            diagnosticContext.Set("QueryString", httpContext.Request.QueryString.Value ?? ""));
 
     await DatabaseInitializer.InitializeAsync(app.Services);
 
@@ -51,9 +56,9 @@ try
 
     await app.RunAsync();
 }
-catch (Exception ex) when (ex is not HostAbortedException)
+catch (Exception exception) when (exception is not HostAbortedException)
 {
-    Log.Fatal(ex, "ExoAtlas API terminated unexpectedly");
+    Log.Fatal(exception, "ExoAtlas API terminated unexpectedly");
     throw;
 }
 finally

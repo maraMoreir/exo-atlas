@@ -2,7 +2,6 @@ import type { HabitabilityClass } from "../api/types";
 
 export interface RangeDef { key: string; label: string; unit: string; min: string; max: string; step?: number; hint?: string }
 
-/** Range filters exposed by GET /api/v1/exoplanets (minX and maxX pairs). */
 export const RANGES: RangeDef[] = [
   { key: "radius", label: "Raio", unit: "R⊕", min: "minRadius", max: "maxRadius", step: 0.1, hint: "Terra = 1" },
   { key: "mass", label: "Massa", unit: "M⊕", min: "minMass", max: "maxMass", step: 0.1, hint: "Terra = 1" },
@@ -40,7 +39,7 @@ export const METHOD_LABELS: Record<string, string> = {
   "Pulsation Timing Variations": "Variação de pulsação",
   "Disk Kinematics": "Cinemática de disco",
 };
-export const methodLabel = (m: string | null) => (m ? METHOD_LABELS[m] ?? m : "—");
+export const methodLabel = (method: string | null) => (method ? METHOD_LABELS[method] ?? method : "—");
 
 export const SPECTRAL_CLASSES = ["O", "B", "A", "F", "G", "K", "M"] as const;
 export const SPECTRAL_COLORS: Record<string, string> = {
@@ -66,20 +65,18 @@ export const DEFAULT_SORT = "habitability";
 export const DEFAULT_DIR = "desc";
 export const DEFAULT_PAGE_SIZE = 24;
 
-/** Keys that are filters (not paging/sorting), used to count and clear active filters. */
-export const FILTER_KEYS = ["search", "habitability", "discoveryMethod", "spectralClass", ...RANGES.flatMap((r) => [r.min, r.max])];
+export const FILTER_KEYS = ["search", "habitability", "discoveryMethod", "spectralClass", ...RANGES.flatMap((range) => [range.min, range.max])];
 
-/** Builds the API query from the page URL, adding defaults the API would otherwise pick differently. */
-export function toApiParams(sp: URLSearchParams): URLSearchParams {
-  const p = new URLSearchParams();
-  for (const [k, v] of sp) if (v !== "" && k !== "view") p.set(k, v);
-  if (!p.has("sortBy")) p.set("sortBy", DEFAULT_SORT);
-  if (!p.has("sortDir")) p.set("sortDir", DEFAULT_DIR);
-  if (!p.has("pageSize")) p.set("pageSize", String(DEFAULT_PAGE_SIZE));
-  if (p.has("minDistance") || p.has("maxDistance")) p.set("distanceUnit", "ly");
-  return p;
+export function toApiParams(pageParams: URLSearchParams): URLSearchParams {
+  const apiParams = new URLSearchParams();
+  for (const [key, value] of pageParams) if (value !== "" && key !== "view") apiParams.set(key, value);
+  if (!apiParams.has("sortBy")) apiParams.set("sortBy", DEFAULT_SORT);
+  if (!apiParams.has("sortDir")) apiParams.set("sortDir", DEFAULT_DIR);
+  if (!apiParams.has("pageSize")) apiParams.set("pageSize", String(DEFAULT_PAGE_SIZE));
+  if (apiParams.has("minDistance") || apiParams.has("maxDistance")) apiParams.set("distanceUnit", "ly");
+  return apiParams;
 }
 
-export function listParam(sp: URLSearchParams, key: string): string[] {
-  return (sp.get(key) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+export function listParam(params: URLSearchParams, key: string): string[] {
+  return (params.get(key) ?? "").split(",").map((value) => value.trim()).filter(Boolean);
 }

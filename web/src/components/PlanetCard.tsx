@@ -6,38 +6,39 @@ import { CompareToggle } from "./CompareToggle";
 import { HabBadge } from "./HabBadge";
 import { Planet } from "./Planet";
 
-export function PlanetCard({ p }: { p: ExoplanetListItem }) {
-  const look = planetLook(p.id, p.equilibriumTempK, p.radiusEarth, p.massEarth);
+export function PlanetCard({ planet }: { planet: ExoplanetListItem }) {
+  const look = planetLook(planet.id, planet.equilibriumTempK, planet.radiusEarth, planet.massEarth);
+  const picked = { id: planet.id, name: planet.name, radiusEarth: planet.radiusEarth, equilibriumTempK: planet.equilibriumTempK };
   return (
     <article className="pcard">
-      <Link to={`/planeta/${p.id}`} className="pcard-link">
+      <Link to={`/planeta/${planet.id}`} className="pcard-link">
         <div className="pcard-sky">
-          <Planet id={p.id} tempK={p.equilibriumTempK} radiusEarth={p.radiusEarth} massEarth={p.massEarth} size={planetDiameter(p.radiusEarth, 46, 112)} />
+          <Planet id={planet.id} tempK={planet.equilibriumTempK} radiusEarth={planet.radiusEarth} massEarth={planet.massEarth} size={planetDiameter(planet.radiusEarth, 46, 112)} />
         </div>
         <div className="pcard-body">
-          <h3>{p.name}</h3>
-          <p className="pcard-sub">{look.kind} em {p.hostStar}{p.spectralType ? `, estrela ${p.spectralType}` : ""}</p>
+          <h3>{planet.name}</h3>
+          <p className="pcard-sub">{look.kind} em {planet.hostStar}{planet.spectralType ? `, estrela ${planet.spectralType}` : ""}</p>
           <dl className="pcard-stats">
-            <Val label="Raio" v={p.radiusEarth} unit="R⊕" />
-            <Val label="Massa" v={p.massEarth} unit="M⊕" />
-            <Val label="Temp." v={p.equilibriumTempK} unit="K" digits={0} />
-            <Val label="Distância" v={p.distanceLightYears} unit="anos-luz" />
+            <StatValue label="Raio" value={planet.radiusEarth} unit="R⊕" />
+            <StatValue label="Massa" value={planet.massEarth} unit="M⊕" />
+            <StatValue label="Temp." value={planet.equilibriumTempK} unit="K" digits={0} />
+            <StatValue label="Distância" value={planet.distanceLightYears} unit="anos-luz" />
           </dl>
         </div>
       </Link>
       <footer className="pcard-foot">
-        <HabBadge cls={p.habitabilityClass} score={p.habitabilityScore} />
-        <CompareToggle compact planet={{ id: p.id, name: p.name, radiusEarth: p.radiusEarth, equilibriumTempK: p.equilibriumTempK }} />
+        <HabBadge cls={planet.habitabilityClass} score={planet.habitabilityScore} />
+        <CompareToggle compact planet={picked} />
       </footer>
     </article>
   );
 }
 
-function Val({ label, v, unit, digits }: { label: string; v: number | null; unit: string; digits?: number }) {
+function StatValue({ label, value, unit, digits }: { label: string; value: number | null; unit: string; digits?: number }) {
   return (
     <div>
       <dt>{label}</dt>
-      <dd>{v === null ? <span className="unknown">sem dado</span> : <>{num(v, digits)}<small> {unit}</small></>}</dd>
+      <dd>{value === null ? <span className="unknown">sem dado</span> : <>{num(value, digits)}<small> {unit}</small></>}</dd>
     </div>
   );
 }

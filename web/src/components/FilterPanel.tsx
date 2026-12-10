@@ -7,91 +7,94 @@ import {
 import { HAB } from "../lib/habitability";
 
 /** Updates one URL param after the user stops typing; any filter change sends the user back to page 1. */
-function useUrlField(key: string, delay = 450) {
-  const [sp, setSp] = useSearchParams();
-  const urlValue = sp.get(key) ?? "";
+function useUrlField(key: string, delayMs = 450) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlValue = searchParams.get(key) ?? "";
   const [draft, setDraft] = useState(urlValue);
+
   useEffect(() => setDraft(urlValue), [urlValue]);
   useEffect(() => {
     if (draft === urlValue) return;
-    const t = setTimeout(() => {
-      setSp((prev) => {
-        const n = new URLSearchParams(prev);
-        if (draft.trim() === "") n.delete(key); else n.set(key, draft.trim());
-        n.delete("page");
-        return n;
+    const timeout = setTimeout(() => {
+      setSearchParams((previous) => {
+        const next = new URLSearchParams(previous);
+        const value = draft.trim();
+        if (value === "") next.delete(key); else next.set(key, value);
+        next.delete("page");
+        return next;
       }, { replace: true });
-    }, delay);
-    return () => clearTimeout(t);
-  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, delayMs);
+    return () => clearTimeout(timeout);
+  }, [draft, urlValue, key, delayMs, setSearchParams]);
+
   return [draft, setDraft] as const;
 }
 
-function RangeField({ def }: { def: RangeDef }) {
-  const [min, setMin] = useUrlField(def.min);
-  const [max, setMax] = useUrlField(def.max);
-  const id = `f-${def.key}`;
-  return (
-    <fieldset className="range">
-      <legend id={id}>
-        {def.label} {def.unit && <span className="unit">{def.unit}</span>}
-      </legend>
-      <div className="range-inputs">
-        <input inputMode="decimal" type="number" step={def.step} placeholder="mín." aria-label={`${def.label}, mínimo`} value={min} onChange={(e) => setMin(e.target.value)} />
-        <span aria-hidden="true">a</span>
-        <input inputMode="decimal" type="number" step={def.step} placeholder="máx." aria-label={`${def.label}, máximo`} value={max} onChange={(e) => setMax(e.target.value)} />
-      </div>
-      {def.hint && <small>{def.hint}</small>}
-    </fieldset>
-  );
-}
-
 function useListParam(key: string) {
-  const [sp, setSp] = useSearchParams();
-  const values = listParam(sp, key);
-  const toggle = (v: string) =>
-    setSp((prev) => {
-      const n = new URLSearchParams(prev);
-      const cur = listParam(n, key);
-      const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
-      if (next.length) n.set(key, next.join(",")); else n.delete(key);
-      n.delete("page");
-      return n;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const values = listParam(searchParams, key);
+  const toggle = (value: string) =>
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      const current = listParam(next, key);
+      const updated = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+      if (updated.length) next.set(key, updated.join(",")); else next.delete(key);
+      next.delete("page");
+      return next;
     }, { replace: true });
   return [values, toggle] as const;
 }
 
-export function FilterPanel({ onClose }: { onClose?: () => void }) {
-  const [sp, setSp] = useSearchParams();
-  const [hab, toggleHab] = useListParam("habitability");
-  const [methods, toggleMethod] = useListParam("discoveryMethod");
-  const [spectral, toggleSpectral] = useListParam("spectralClass");
-  const active = FILTER_KEYS.filter((k) => k !== "search" && sp.get(k)).length;
+function RangeField({ range }: { range: RangeDef }) {
+  const [minimum, setMinimum] = useUrlField(range.min);
+  const [maximum, setMaximum] = useUrlField(range.max);
+  return (
+    <fieldset className="range">
+      <legend id={`f-${range.key}`}>
+        {range.label} {range.unit && <span className="unit">{range.unit}</span>}
+      </legend>
+      <div className="range-inputs">
+        <input inputMode="decimal" type="number" step={range.step} placeholder="mín." aria-label={`${range.label}, mínimo`} value={minimum} onChange={(event) => setMinimum(event.target.value)} />
+        <span aria-hidden="true">a</span>
+        <input inputMode="decimal" type="number" step={range.step} placeholder="máx." aria-label={`${range.label}, máximo`} value={maximum} onChange={(event) => setMaximum(event.target.value)} />
+      </div>
+      {range.hint && <small>{range.hint}</small>}
+    </fieldset>
+  );
+}
 
-  const clear = () =>
-    setSp((prev) => {
-      const n = new URLSearchParams(prev);
-      FILTER_KEYS.forEach((k) => k !== "search" && n.delete(k));
-      n.delete("page");
-      return n;
+export function FilterPanel({ onClose }: { onClose?: () => void }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [habitabilityClasses, toggleHabitability] = useListParam("habitability");
+  const [methods, toggleMethod] = useListParam("discoveryMethod");
+  const [spectralClasses, toggleSpectral] = useListParam("spectralClass");
+  const nonSearchKeys = FILTER_KEYS.filter((key) => key !== "search");
+  const activeCount = nonSearchKeys.filter((key) => searchParams.get(key)).length;
+
+  const clearFilters = () =>
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      nonSearchKeys.forEach((key) => next.delete(key));
+      next.delete("page");
+      return next;
     });
 
   return (
     <div className="filters">
       <div className="filters-head">
         <h2>Filtros</h2>
-        {active > 0 && <button className="link-btn" onClick={clear}>Limpar {active}</button>}
+        {activeCount > 0 && <button className="link-btn" onClick={clearFilters}>Limpar {activeCount}</button>}
         {onClose && <button className="btn btn--ghost filters-close" onClick={onClose}>Ver resultados</button>}
       </div>
 
       <fieldset>
         <legend>Habitabilidade</legend>
         <div className="chips">
-          {HAB_CLASSES.map((c) => (
-            <label key={c} className="chip" style={{ "--hab": HAB[c].color } as React.CSSProperties}>
-              <input type="checkbox" checked={hab.includes(c)} onChange={() => toggleHab(c)} />
+          {HAB_CLASSES.map((habitabilityClass) => (
+            <label key={habitabilityClass} className="chip" style={{ "--hab": HAB[habitabilityClass].color } as React.CSSProperties}>
+              <input type="checkbox" checked={habitabilityClasses.includes(habitabilityClass)} onChange={() => toggleHabitability(habitabilityClass)} />
               <i aria-hidden="true" />
-              {HAB[c].label}
+              {HAB[habitabilityClass].label}
             </label>
           ))}
         </div>
@@ -100,25 +103,25 @@ export function FilterPanel({ onClose }: { onClose?: () => void }) {
       <fieldset>
         <legend>Classe espectral da estrela</legend>
         <div className="spectral">
-          {SPECTRAL_CLASSES.map((c) => (
-            <label key={c} className="spectral-opt" style={{ "--star": SPECTRAL_COLORS[c] } as React.CSSProperties}>
-              <input type="checkbox" checked={spectral.includes(c)} onChange={() => toggleSpectral(c)} />
-              <span>{c}</span>
+          {SPECTRAL_CLASSES.map((spectralClass) => (
+            <label key={spectralClass} className="spectral-opt" style={{ "--star": SPECTRAL_COLORS[spectralClass] } as React.CSSProperties}>
+              <input type="checkbox" checked={spectralClasses.includes(spectralClass)} onChange={() => toggleSpectral(spectralClass)} />
+              <span>{spectralClass}</span>
             </label>
           ))}
         </div>
         <small>Das mais quentes (O) às mais frias (M). O Sol é G.</small>
       </fieldset>
 
-      {RANGES.map((r) => <RangeField key={r.key} def={r} />)}
+      {RANGES.map((range) => <RangeField key={range.key} range={range} />)}
 
       <fieldset>
         <legend>Método de descoberta</legend>
         <div className="checklist">
-          {DISCOVERY_METHODS.map((m) => (
-            <label key={m}>
-              <input type="checkbox" checked={methods.includes(m)} onChange={() => toggleMethod(m)} />
-              {methodLabel(m)}
+          {DISCOVERY_METHODS.map((method) => (
+            <label key={method}>
+              <input type="checkbox" checked={methods.includes(method)} onChange={() => toggleMethod(method)} />
+              {methodLabel(method)}
             </label>
           ))}
         </div>
@@ -138,7 +141,7 @@ export function SearchBox({ autoFocus }: { autoFocus?: boolean }) {
         placeholder="Buscar planeta ou estrela, ex.: TRAPPIST"
         aria-label="Buscar planeta ou estrela"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(event) => setValue(event.target.value)}
       />
     </div>
   );

@@ -1,229 +1,272 @@
 import { useEffect, useRef, useState } from "react";
 
+const VERTEX_SHADER = `attribute vec2 position; void main(){ gl_Position = vec4(position, 0.0, 1.0); }`;
+
 /**
- * A Schwarzschild black hole rendered in a fragment shader: each pixel's light ray is bent toward the
- * singularity (Binet-style acceleration −1.5·h²·r/|r|⁵, units of rₛ = 1), so the far side of the accretion
- * disk shows up lensed above and below the shadow, with a photon ring and Doppler beaming on the approaching side.
+ * Schwarzschild black hole: each pixel's light ray is bent toward the singularity (acceleration −1.5·h²·r/|r|⁵,
+ * units of rₛ = 1), so the far side of the accretion disk shows up lensed above and below the shadow.
  */
-
-const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
-
-const FRAG = `
+const FRAGMENT_SHADER = `
 precision highp float;
-uniform vec2 uRes;
+uniform vec2 uResolution;
 uniform float uTime;
 uniform vec2 uLook;
 uniform vec2 uShift;
 uniform float uZoom;
 
-float hash(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-float noise(vec3 x){
-  vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
-  return mix(mix(mix(hash(i+vec3(0,0,0)),hash(i+vec3(1,0,0)),f.x), mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x), mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y), f.z);
-}
-float fbm(vec3 p){ float a = 0.5, s = 0.0; for(int i=0;i<5;i++){ s += a*noise(p); p *= 2.03; a *= 0.5; } return s; }
-
-vec3 sky(vec3 d){
-  // star points
-  vec3 q = d*260.0; vec3 id = floor(q); float h = hash(id);
-  float star = step(0.9965, h) * smoothstep(0.55, 0.0, length(fract(q)-0.5)) * (0.6 + 0.4*sin(uTime*1.5 + h*80.0));
-  vec3 col = 0.55 * vec3(star) * mix(vec3(0.75,0.82,1.0), vec3(1.0,0.85,0.7), hash(id+3.0));
-  // galactic band, tilted
-  vec3 axis = normalize(vec3(0.25, 1.0, 0.35));
-  float band = exp(-pow(dot(d, axis)*3.2, 2.0));
-  float dust = fbm(d*4.0 + vec3(0.0, 0.0, uTime*0.01));
-  col += band * (0.10 + 0.22*dust) * mix(vec3(0.30,0.22,0.65), vec3(0.95,0.62,0.45), dust);
-  col += band * 0.06 * smoothstep(0.55, 0.8, fbm(d*9.0)) * vec3(0.6,0.7,1.0);
-  return col;
+float hash(vec3 point){
+  point = fract(point*0.3183099 + 0.1);
+  point *= 17.0;
+  return fract(point.x*point.y*point.z*(point.x+point.y+point.z));
 }
 
-vec3 diskColor(vec3 p, vec3 rayDir, out float alpha){
-  float r = length(p.xz);
+float noise(vec3 point){
+  vec3 cell = floor(point);
+  vec3 local = fract(point);
+  local = local*local*(3.0-2.0*local);
+  return mix(
+    mix(mix(hash(cell+vec3(0,0,0)), hash(cell+vec3(1,0,0)), local.x), mix(hash(cell+vec3(0,1,0)), hash(cell+vec3(1,1,0)), local.x), local.y),
+    mix(mix(hash(cell+vec3(0,0,1)), hash(cell+vec3(1,0,1)), local.x), mix(hash(cell+vec3(0,1,1)), hash(cell+vec3(1,1,1)), local.x), local.y),
+    local.z);
+}
+
+float fbm(vec3 point){
+  float amplitude = 0.5, total = 0.0;
+  for(int octave = 0; octave < 5; octave++){ total += amplitude*noise(point); point *= 2.03; amplitude *= 0.5; }
+  return total;
+}
+
+vec3 sky(vec3 direction){
+  vec3 grid = direction*260.0;
+  vec3 cellId = floor(grid);
+  float cellHash = hash(cellId);
+  float star = step(0.9965, cellHash) * smoothstep(0.55, 0.0, length(fract(grid)-0.5)) * (0.6 + 0.4*sin(uTime*1.5 + cellHash*80.0));
+  vec3 color = 0.55 * vec3(star) * mix(vec3(0.75,0.82,1.0), vec3(1.0,0.85,0.7), hash(cellId+3.0));
+  vec3 bandAxis = normalize(vec3(0.25, 1.0, 0.35));
+  float band = exp(-pow(dot(direction, bandAxis)*3.2, 2.0));
+  float dust = fbm(direction*4.0 + vec3(0.0, 0.0, uTime*0.01));
+  color += band * (0.10 + 0.22*dust) * mix(vec3(0.30,0.22,0.65), vec3(0.95,0.62,0.45), dust);
+  color += band * 0.06 * smoothstep(0.55, 0.8, fbm(direction*9.0)) * vec3(0.6,0.7,1.0);
+  return color;
+}
+
+vec3 diskColor(vec3 hitPoint, vec3 rayDirection, out float alpha){
+  float radius = length(hitPoint.xz);
   alpha = 0.0;
-  if (r < 2.6 || r > 9.0) return vec3(0.0);
-  float ang = atan(p.z, p.x);
-  float omega = 1.6 / pow(r, 1.5);
-  float swirl = ang + uTime*omega*2.2;
-  vec3 np = vec3(r*1.6, cos(swirl)*2.5, sin(swirl)*2.5);
-  float n = fbm(np + vec3(0.0, uTime*0.05, 0.0));
-  float rings = 0.8 + 0.2*sin(r*5.0 + n*6.0);
-  float edge = smoothstep(2.6, 3.2, r) * (1.0 - smoothstep(4.5, 9.0, r));
-  float heat = clamp(1.0 - (r-2.6)/5.5, 0.0, 1.0);
+  if (radius < 2.6 || radius > 9.0) return vec3(0.0);
+  float angle = atan(hitPoint.z, hitPoint.x);
+  float angularVelocity = 1.6 / pow(radius, 1.5);
+  float swirl = angle + uTime*angularVelocity*2.2;
+  vec3 noisePoint = vec3(radius*1.6, cos(swirl)*2.5, sin(swirl)*2.5);
+  float turbulence = fbm(noisePoint + vec3(0.0, uTime*0.05, 0.0));
+  float rings = 0.8 + 0.2*sin(radius*5.0 + turbulence*6.0);
+  float edge = smoothstep(2.6, 3.2, radius) * (1.0 - smoothstep(4.5, 9.0, radius));
+  float heat = clamp(1.0 - (radius-2.6)/5.5, 0.0, 1.0);
   vec3 hot = vec3(1.0, 0.93, 0.80);
   vec3 warm = vec3(1.0, 0.62, 0.26);
   vec3 cool = vec3(0.62, 0.30, 0.85);
-  vec3 c = mix(cool, warm, smoothstep(0.0, 0.55, heat));
-  c = mix(c, hot, smoothstep(0.6, 1.0, heat));
-  // relativistic beaming: disk rotates counter-clockwise seen from +y
-  vec3 vel = normalize(vec3(-p.z, 0.0, p.x));
-  float dop = 1.0 + 0.75*dot(vel, -rayDir);
-  float b = pow(max(dop, 0.15), 3.0);
-  alpha = edge * (0.35 + 0.65*n) * rings;
-  return c * b * (0.35 + 1.25*heat) * (0.35 + n);
+  vec3 color = mix(cool, warm, smoothstep(0.0, 0.55, heat));
+  color = mix(color, hot, smoothstep(0.6, 1.0, heat));
+  vec3 orbitalVelocity = normalize(vec3(-hitPoint.z, 0.0, hitPoint.x));
+  float doppler = 1.0 + 0.75*dot(orbitalVelocity, -rayDirection);
+  float beaming = pow(max(doppler, 0.15), 3.0);
+  alpha = edge * (0.35 + 0.65*turbulence) * rings;
+  return color * beaming * (0.35 + 1.25*heat) * (0.35 + turbulence);
 }
 
 void main(){
-  vec2 uv = (gl_FragCoord.xy - 0.5*uRes) / uRes.y;
-  uv = uv*uZoom - uShift;
+  vec2 screen = (gl_FragCoord.xy - 0.5*uResolution) / uResolution.y;
+  screen = screen*uZoom - uShift;
   float yaw = uLook.x*0.25, pitch = 0.16 + uLook.y*0.08;
-  vec3 ro = vec3(0.0, 0.0, -30.0);
-  mat3 rx = mat3(1,0,0, 0,cos(pitch),-sin(pitch), 0,sin(pitch),cos(pitch));
-  mat3 ry = mat3(cos(yaw),0,sin(yaw), 0,1,0, -sin(yaw),0,cos(yaw));
-  ro = ry*rx*ro;
-  vec3 fw = normalize(-ro);
-  vec3 rt = normalize(cross(vec3(0,1,0), fw));
-  vec3 up = cross(fw, rt);
-  vec3 rd = normalize(fw*1.7 + uv.x*rt + uv.y*up);
+  vec3 rayOrigin = vec3(0.0, 0.0, -30.0);
+  mat3 pitchRotation = mat3(1,0,0, 0,cos(pitch),-sin(pitch), 0,sin(pitch),cos(pitch));
+  mat3 yawRotation = mat3(cos(yaw),0,sin(yaw), 0,1,0, -sin(yaw),0,cos(yaw));
+  rayOrigin = yawRotation*pitchRotation*rayOrigin;
+  vec3 forward = normalize(-rayOrigin);
+  vec3 right = normalize(cross(vec3(0,1,0), forward));
+  vec3 up = cross(forward, right);
+  vec3 rayDirection = normalize(forward*1.7 + screen.x*right + screen.y*up);
 
-  vec3 pos = ro, vel = rd;
-  float h2 = pow(length(cross(pos, vel)), 2.0);
-  vec3 col = vec3(0.0);
-  float trans = 1.0;
+  vec3 position = rayOrigin, velocity = rayDirection;
+  float angularMomentumSquared = pow(length(cross(position, velocity)), 2.0);
+  vec3 color = vec3(0.0);
+  float transmittance = 1.0;
   bool captured = false;
-  float minR = 100.0;
+  float closestApproach = 100.0;
 
-  for (int i = 0; i < 300; i++) {
-    float r2 = dot(pos, pos);
-    float r = sqrt(r2);
-    minR = min(minR, r);
-    if (r < 1.0) { captured = true; break; }
-    if (r > 60.0 && dot(pos, vel) > 0.0) break;
-    float dt = 0.06 * clamp(r*0.6, 0.35, 3.0);
-    vec3 acc = -1.5 * h2 * pos / pow(r2, 2.5);
-    vec3 prev = pos;
-    vel += acc*dt;
-    pos += vel*dt;
-    if (prev.y*pos.y < 0.0) {
-      vec3 hit = mix(prev, pos, prev.y/(prev.y-pos.y));
-      float a;
-      vec3 dc = diskColor(hit, normalize(vel), a);
-      col += trans * dc * a;
-      trans *= 1.0 - clamp(a*0.85, 0.0, 1.0);
-      if (trans < 0.02) break;
+  for (int step = 0; step < 300; step++) {
+    float distanceSquared = dot(position, position);
+    float distanceToCenter = sqrt(distanceSquared);
+    closestApproach = min(closestApproach, distanceToCenter);
+    if (distanceToCenter < 1.0) { captured = true; break; }
+    if (distanceToCenter > 60.0 && dot(position, velocity) > 0.0) break;
+    float stepSize = 0.06 * clamp(distanceToCenter*0.6, 0.35, 3.0);
+    vec3 acceleration = -1.5 * angularMomentumSquared * position / pow(distanceSquared, 2.5);
+    vec3 previous = position;
+    velocity += acceleration*stepSize;
+    position += velocity*stepSize;
+    if (previous.y*position.y < 0.0) {
+      vec3 hitPoint = mix(previous, position, previous.y/(previous.y-position.y));
+      float diskAlpha;
+      vec3 diskLight = diskColor(hitPoint, normalize(velocity), diskAlpha);
+      color += transmittance * diskLight * diskAlpha;
+      transmittance *= 1.0 - clamp(diskAlpha*0.85, 0.0, 1.0);
+      if (transmittance < 0.02) break;
     }
   }
 
-  if (!captured) col += trans * sky(normalize(vel));
-  // photon ring glow just outside the shadow
-  float ring = exp(-pow((minR-1.55)*7.0, 2.0));
-  col += trans * ring * vec3(1.0, 0.78, 0.5) * 0.35;
+  if (!captured) color += transmittance * sky(normalize(velocity));
+  float photonRing = exp(-pow((closestApproach-1.55)*7.0, 2.0));
+  color += transmittance * photonRing * vec3(1.0, 0.78, 0.5) * 0.35;
 
-  col = 1.0 - exp(-col*1.25);            // filmic-ish tonemap
-  col = pow(col, vec3(0.92));
-  float vig = smoothstep(1.35, 0.25, length((gl_FragCoord.xy/uRes - 0.5)*vec2(1.3,1.0)));
-  gl_FragColor = vec4(col*vig, 1.0);
+  color = 1.0 - exp(-color*1.25);
+  color = pow(color, vec3(0.92));
+  float vignette = smoothstep(1.35, 0.25, length((gl_FragCoord.xy/uResolution - 0.5)*vec2(1.3,1.0)));
+  gl_FragColor = vec4(color*vignette, 1.0);
 }`;
 
-function compile(gl: WebGLRenderingContext, type: number, src: string) {
-  const s = gl.createShader(type)!;
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader");
-  return s;
+const NARROW_SCREEN_PX = 760;
+const SLOW_FRAME_MS = 40;
+
+function compileShader(gl: WebGLRenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type)!;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "shader");
+  return shader;
+}
+
+function createProgram(gl: WebGLRenderingContext) {
+  const program = gl.createProgram()!;
+  gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
+  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link");
+  return program;
 }
 
 export function BlackHole({ className, shift = 0.42 }: { className?: string; shift?: number }) {
-  // shift: horizontal offset of the hole, in screen heights, to leave room for the headline
-  const ref = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const canvas = ref.current!;
+    const canvas = canvasRef.current!;
     const gl = canvas.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
     if (!gl) { setFailed(true); return; }
-    let prog: WebGLProgram;
+
+    let program: WebGLProgram;
     try {
-      prog = gl.createProgram()!;
-      gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
-      gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? "link");
-    } catch (e) {
-      console.warn("BlackHole shader failed", e);
+      program = createProgram(gl);
+    } catch (error) {
+      console.warn("BlackHole shader failed", error);
       setFailed(true);
       return;
     }
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, "p");
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const uRes = gl.getUniformLocation(prog, "uRes");
-    const uTime = gl.getUniformLocation(prog, "uTime");
-    const uLook = gl.getUniformLocation(prog, "uLook");
-    const uShift = gl.getUniformLocation(prog, "uShift");
-    const uZoom = gl.getUniformLocation(prog, "uZoom");
+    gl.useProgram(program);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let raf = 0, visible = true, t0 = performance.now();
-    const look = { x: 0, y: 0, tx: 0, ty: 0 };
-    let scale = window.innerWidth < 700 ? 0.55 : 0.75;
+    const vertexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const positionLocation = gl.getAttribLocation(program, "position");
+    gl.enableVertexAttribArray(positionLocation);
+    gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+
+    const uniforms = {
+      resolution: gl.getUniformLocation(program, "uResolution"),
+      time: gl.getUniformLocation(program, "uTime"),
+      look: gl.getUniformLocation(program, "uLook"),
+      shift: gl.getUniformLocation(program, "uShift"),
+      zoom: gl.getUniformLocation(program, "uZoom"),
+    };
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const startTime = performance.now();
+    let animationFrame = 0;
+    let visible = true;
+    let lastFrameTime = performance.now();
+    let renderScale = window.innerWidth < 700 ? 0.55 : 0.75;
     let slowFrames = 0;
+    const look = { current: { x: 0, y: 0 }, target: { x: 0, y: 0 } };
+
+    const isNarrow = () => canvas.clientWidth < NARROW_SCREEN_PX;
 
     const resize = () => {
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2) * scale;
-      canvas.width = Math.max(1, Math.round(w * dpr));
-      canvas.height = Math.max(1, Math.round(h * dpr));
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2) * renderScale;
+      canvas.width = Math.max(1, Math.round(canvas.clientWidth * pixelRatio));
+      canvas.height = Math.max(1, Math.round(canvas.clientHeight * pixelRatio));
       gl.viewport(0, 0, canvas.width, canvas.height);
     };
-    // wide screens: hole to the right of the headline; narrow screens: centred in its own band (see CSS)
-    const narrowShift = (): [number, number] => (canvas.clientWidth < 760 ? [0, 0] : [shift, 0]);
 
-    let last = performance.now();
-    const frame = (now: number) => {
-      look.x += (look.tx - look.x) * 0.04;
-      look.y += (look.ty - look.y) * 0.04;
-      gl.uniform2f(uRes, canvas.width, canvas.height);
-      gl.uniform1f(uTime, reduced ? 12 : (now - t0) / 1000);
-      gl.uniform2f(uLook, look.x, look.y);
-      gl.uniform2f(uShift, ...narrowShift());
-      gl.uniform1f(uZoom, canvas.clientWidth < 760 ? 1.35 : 1.0);
+    const adaptResolution = (frameDuration: number) => {
+      if (frameDuration > SLOW_FRAME_MS && renderScale > 0.3) {
+        slowFrames++;
+        if (slowFrames > 20) {
+          renderScale -= 0.1;
+          slowFrames = 0;
+          resize();
+        }
+      } else {
+        slowFrames = Math.max(0, slowFrames - 1);
+      }
+    };
+
+    const renderFrame = (now: number) => {
+      look.current.x += (look.target.x - look.current.x) * 0.04;
+      look.current.y += (look.target.y - look.current.y) * 0.04;
+      gl.uniform2f(uniforms.resolution, canvas.width, canvas.height);
+      gl.uniform1f(uniforms.time, reducedMotion ? 12 : (now - startTime) / 1000);
+      gl.uniform2f(uniforms.look, look.current.x, look.current.y);
+      gl.uniform2f(uniforms.shift, isNarrow() ? 0 : shift, 0);
+      gl.uniform1f(uniforms.zoom, isNarrow() ? 1.35 : 1.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      // adaptive resolution: drop quality on slow GPUs instead of stuttering
-      const dt = now - last; last = now;
-      if (dt > 40 && scale > 0.3) { if (++slowFrames > 20) { scale -= 0.1; slowFrames = 0; resize(); } }
-      else slowFrames = Math.max(0, slowFrames - 1);
-      if (!reduced && visible) raf = requestAnimationFrame(frame);
+
+      adaptResolution(now - lastFrameTime);
+      lastFrameTime = now;
+      if (!reducedMotion && visible) animationFrame = requestAnimationFrame(renderFrame);
+    };
+
+    const setVisible = (nowVisible: boolean) => {
+      const wasVisible = visible;
+      visible = nowVisible;
+      if (visible && !wasVisible && !reducedMotion) {
+        lastFrameTime = performance.now();
+        animationFrame = requestAnimationFrame(renderFrame);
+      }
     };
 
     resize();
-    raf = requestAnimationFrame(frame);
-    const ro = new ResizeObserver(() => { resize(); if (reduced) requestAnimationFrame(frame); });
-    ro.observe(canvas);
-    const io = new IntersectionObserver(([e]) => {
-      const was = visible;
-      visible = e.isIntersecting && !document.hidden;
-      if (visible && !was && !reduced) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    animationFrame = requestAnimationFrame(renderFrame);
+
+    const resizeObserver = new ResizeObserver(() => {
+      resize();
+      if (reducedMotion) requestAnimationFrame(renderFrame);
     });
-    io.observe(canvas);
-    const onVis = () => {
-      const was = visible;
-      visible = !document.hidden;
-      if (visible && !was && !reduced) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    resizeObserver.observe(canvas);
+
+    const intersectionObserver = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting && !document.hidden));
+    intersectionObserver.observe(canvas);
+
+    const onVisibilityChange = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const onPointerMove = (event: PointerEvent) => {
+      look.target.x = (event.clientX / window.innerWidth - 0.5) * 2;
+      look.target.y = (event.clientY / window.innerHeight - 0.5) * 2;
     };
-    document.addEventListener("visibilitychange", onVis);
-    const onMove = (e: PointerEvent) => {
-      look.tx = (e.clientX / window.innerWidth - 0.5) * 2;
-      look.ty = (e.clientY / window.innerHeight - 0.5) * 2;
-    };
-    if (!reduced) window.addEventListener("pointermove", onMove);
+    if (!reducedMotion) window.addEventListener("pointermove", onPointerMove);
 
     return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      io.disconnect();
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pointermove", onMove);
+      cancelAnimationFrame(animationFrame);
+      resizeObserver.disconnect();
+      intersectionObserver.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pointermove", onPointerMove);
     };
   }, [shift]);
 
   return (
     <div className={`blackhole ${className ?? ""}`} aria-hidden="true">
-      {failed ? <div className="blackhole-fallback" /> : <canvas ref={ref} />}
+      {failed ? <div className="blackhole-fallback" /> : <canvas ref={canvasRef} />}
     </div>
   );
 }

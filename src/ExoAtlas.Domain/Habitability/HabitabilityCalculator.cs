@@ -1,60 +1,66 @@
 namespace ExoAtlas.Domain.Habitability;
 
 /// <summary>
-/// Heuristic used by <see cref="HabitabilityScore"/>.
-/// Critical variable groups:
-///   thermal = equilibrium temperature OR stellar flux (flux may be derived from luminosity / a²);
-///   size    = radius OR mass.
-/// If either group is completely missing the result is "Insufficient Data".
+/// Heuristic behind <see cref="HabitabilityScore"/>. It needs a thermal measurement (equilibrium temperature
+/// or insolation, which may be derived from luminosity / a²) and a size measurement (radius or mass);
+/// without either group the result is "Insufficient Data".
 /// </summary>
 public static class HabitabilityCalculator
 {
-    // Temperature (K): full score within a temperate band; linear decay to zero outside it.
-    private static readonly Plateau TemperatureBand = new(150, 200, 300, 400);
+    public static class Fields
+    {
+        public const string EquilibriumTemperature = "equilibriumTemperature";
+        public const string Insolation = "insolation";
+        public const string Radius = "radius";
+        public const string Mass = "mass";
+    }
 
-    // Stellar flux (S⊕), evaluated on log10 scale. Plateau ≈ conservative habitable zone.
-    private static readonly Plateau FluxBandLog = new(Math.Log10(0.10), Math.Log10(0.36), Math.Log10(1.11), Math.Log10(3.0));
-
-    // Radius (R⊕): rocky planets; decays towards mini-Neptunes.
-    private static readonly Plateau RadiusBand = new(0.2, 0.5, 1.6, 2.5);
-
-    // Mass (M⊕): fallback when radius is unknown.
-    private static readonly Plateau MassBand = new(0.02, 0.1, 5.0, 10.0);
+    private static readonly Plateau TemperatureBandK = new(150, 200, 300, 400);
+    private static readonly Plateau InsolationBandLog10 = new(Math.Log10(0.10), Math.Log10(0.36), Math.Log10(1.11), Math.Log10(3.0));
+    private static readonly Plateau RadiusBandEarth = new(0.2, 0.5, 1.6, 2.5);
+    private static readonly Plateau MassBandEarth = new(0.02, 0.1, 5.0, 10.0);
 
     public static HabitabilityScore Calculate(HabitabilityInputs input)
     {
-        var missing = new List<string>();
+        var missingFields = new List<string>();
 
-        double? temperature = input.EquilibriumTempK is { } teq && teq > 0 ? TemperatureBand.Evaluate(teq) : null;
-        if (temperature is null) missing.Add("equilibriumTemperature");
-
-        var flux = input.InsolationEarth ?? DeriveInsolation(input.StellarLuminositySun, input.SemiMajorAxisAu);
-        double? energy = flux is { } s && s > 0 ? FluxBandLog.Evaluate(Math.Log10(s)) : null;
-        if (energy is null) missing.Add("stellarFlux");
-
-        double? size = input.RadiusEarth is { } r && r > 0 ? RadiusBand.Evaluate(r)
-            : input.MassEarth is { } m && m > 0 ? MassBand.Evaluate(m)
+        double? temperatureComponent = input.EquilibriumTempK is { } temperatureK && temperatureK > 0
+            ? TemperatureBandK.Evaluate(temperatureK)
             : null;
-        if (input.RadiusEarth is null) missing.Add("radius");
-        if (input.MassEarth is null) missing.Add("mass");
+        if (temperatureComponent is null) missingFields.Add(Fields.EquilibriumTemperature);
 
-        if ((temperature is null && energy is null) || size is null)
-            return HabitabilityScore.Insufficient(missing, temperature, energy, size);
+        var insolation = input.InsolationEarth ?? DeriveInsolation(input.StellarLuminositySun, input.SemiMajorAxisAu);
+        double? insolationComponent = insolation is { } knownInsolation && knownInsolation > 0
+            ? InsolationBandLog10.Evaluate(Math.Log10(knownInsolation))
+            : null;
+        if (insolationComponent is null) missingFields.Add(Fields.Insolation);
 
-        return HabitabilityScore.FromComponents(temperature, energy, size.Value, missing);
+        double? sizeComponent = input.RadiusEarth is { } radius && radius > 0 ? RadiusBandEarth.Evaluate(radius)
+            : input.MassEarth is { } mass && mass > 0 ? MassBandEarth.Evaluate(mass)
+            : null;
+        if (input.RadiusEarth is null) missingFields.Add(Fields.Radius);
+        if (input.MassEarth is null) missingFields.Add(Fields.Mass);
+
+        var hasThermalData = temperatureComponent is not null || insolationComponent is not null;
+        if (!hasThermalData || sizeComponent is null)
+            return HabitabilityScore.Insufficient(missingFields, temperatureComponent, insolationComponent, sizeComponent);
+
+        return HabitabilityScore.FromComponents(temperatureComponent, insolationComponent, sizeComponent.Value, missingFields);
     }
 
-    /// <summary>Stellar flux relative to Earth: S = L / a² (L in L☉, a in AU).</summary>
+    /// <summary>Insolation relative to Earth: S = L / a² (L in L☉, a in AU).</summary>
     public static double? DeriveInsolation(double? luminositySun, double? semiMajorAxisAu) =>
-        luminositySun is { } l && semiMajorAxisAu is { } a && l > 0 && a > 0 ? l / (a * a) : null;
+        luminositySun is { } luminosity && semiMajorAxisAu is { } distanceAu && luminosity > 0 && distanceAu > 0
+            ? luminosity / (distanceAu * distanceAu)
+            : null;
 
     private readonly record struct Plateau(double ZeroLow, double FullLow, double FullHigh, double ZeroHigh)
     {
-        public double Evaluate(double x)
+        public double Evaluate(double value)
         {
-            if (x <= ZeroLow || x >= ZeroHigh) return 0;
-            if (x < FullLow) return (x - ZeroLow) / (FullLow - ZeroLow);
-            if (x > FullHigh) return (ZeroHigh - x) / (ZeroHigh - FullHigh);
+            if (value <= ZeroLow || value >= ZeroHigh) return 0;
+            if (value < FullLow) return (value - ZeroLow) / (FullLow - ZeroLow);
+            if (value > FullHigh) return (ZeroHigh - value) / (ZeroHigh - FullHigh);
             return 1;
         }
     }
