@@ -19,6 +19,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseSetting("ConnectionStrings:ExoAtlas", $"Data Source={_dbPath}");
         builder.UseSetting("Serilog:MinimumLevel:Default", "Warning");
+        builder.UseSetting("Cors:AllowedOrigins", "https://exoatlas.example");
     }
 
     public async Task InitializeAsync()
@@ -175,5 +176,29 @@ public class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/health")).StatusCode);
         var run = await _client.GetFromJsonAsync<JsonElement>("/api/v1/import-runs/latest");
         Assert.Equal("Succeeded", run.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Cors_allows_configured_origin_only()
+    {
+        var client = factory.CreateClient();
+
+        using var allowed = new HttpRequestMessage(HttpMethod.Get, "/api/v1/exoplanets?pageSize=1");
+        allowed.Headers.Add("Origin", "https://exoatlas.example");
+        var ok = await client.SendAsync(allowed);
+        Assert.Equal("https://exoatlas.example", ok.Headers.GetValues("Access-Control-Allow-Origin").Single());
+
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, "/api/v1/exoplanets/compare");
+        preflight.Headers.Add("Origin", "https://exoatlas.example");
+        preflight.Headers.Add("Access-Control-Request-Method", "POST");
+        preflight.Headers.Add("Access-Control-Request-Headers", "content-type");
+        var pre = await client.SendAsync(preflight);
+        Assert.True(pre.IsSuccessStatusCode);
+        Assert.Contains("POST", pre.Headers.GetValues("Access-Control-Allow-Methods").Single());
+
+        using var other = new HttpRequestMessage(HttpMethod.Get, "/api/v1/exoplanets?pageSize=1");
+        other.Headers.Add("Origin", "https://evil.example");
+        var no = await client.SendAsync(other);
+        Assert.False(no.Headers.Contains("Access-Control-Allow-Origin"));
     }
 }

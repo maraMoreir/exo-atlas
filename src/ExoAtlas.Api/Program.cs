@@ -24,12 +24,23 @@ try
     builder.Services.AddProblemDetails();
     builder.Services.AddExoAtlasPersistence(builder.Configuration);
     builder.Services.AddExoAtlasReadSide(builder.Configuration);
+    // CORS only when the frontend is served from another origin (e.g. a static host in production).
+    // Cors:AllowedOrigins = "*" or a comma-separated list; empty = no CORS (same-origin / Vite proxy in dev).
+    var corsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "")
+        .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    if (corsOrigins.Length > 0)
+        builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
+        {
+            if (corsOrigins.Contains("*")) p.AllowAnyOrigin(); else p.WithOrigins(corsOrigins);
+            p.WithMethods("GET", "POST").WithHeaders("Content-Type", "Accept");
+        }));
     builder.Services.AddHealthChecks().AddDbContextCheck<ExoAtlasDbContext>();
 
     var app = builder.Build();
 
     app.UseExceptionHandler();
     app.UseStatusCodePages();
+    if (corsOrigins.Length > 0) app.UseCors();
     app.UseSerilogRequestLogging(o =>
         o.EnrichDiagnosticContext = (ctx, http) => ctx.Set("QueryString", http.Request.QueryString.Value ?? ""));
 

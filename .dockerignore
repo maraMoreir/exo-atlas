@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/node_modules/
+web/
+docs/
+tests/
+data/*.db*
+.git/
+.vs/
+.vscode/
+*.md
