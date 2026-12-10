@@ -153,7 +153,7 @@ Como funciona:
   Se a NASA estiver fora do ar no build, a imagem sai sem dados e o contêiner importa ao iniciar (`deploy/docker-entrypoint.sh`).
   O worker em modo `--once` sai com código 1 quando a importação falha.
 - **Atualizar os dados**: no serviço `exoatlas-api`, **Manual Deploy > Clear build cache & deploy** baixa o catálogo de novo.
-- **Endereço da API no site**: o `render.yaml` passa o host da API para o build do frontend em `VITE_API_BASE`. A API libera CORS
+- **Endereço da API no site**: o `render.yaml` passa a URL pública da API (`https://exoatlas-api.onrender.com`) para o build do frontend em `VITE_API_BASE`; se o Render der outro endereço à API, troque ali. A API libera CORS
   com `Cors__AllowedOrigins=*` (API pública e só de leitura); para restringir, troque pelo endereço do site.
 - **Primeiro acesso depois de um tempo parado**: o site abre na hora, e enquanto a API acorda as telas mostram um aviso de que
   o servidor gratuito está acordando.
@@ -235,10 +235,3 @@ Não é uma probabilidade científica de habitabilidade.
   a API para de servir dados antigos sem precisar de invalidação entre processos. Para escalar horizontalmente, registre um `IDistributedCache` (ex.: Redis) e o HybridCache passa a usá-lo como L2.
 - **Serilog** em JSON compacto: logs de requisição (`RequestPath`, `QueryString`, `StatusCode`, `Elapsed`), e no worker
   `ImportRunId`/`ImportKind` em escopo, contagem por lote, linhas rejeitadas e falhas parciais de mídia por tópico.
-
-## Decisões e limitações do MVP
-
-- Banco padrão SQLite (zero configuração); PostgreSQL suportado por configuração. O schema vem de migrations do EF Core, uma por banco.
-- A busca por nome usa colunas em minúsculas (`SearchName`) com `LIKE`. No PostgreSQL elas têm índice trigram (`pg_trgm`);
-  no SQLite o volume do arquivo (~6 mil planetas) não precisa disso.
-- Os testes contra as APIs reais da NASA rodam à parte (`EXOATLAS_LIVE_TESTS=1` ou o workflow semanal), porque dependem de rede.

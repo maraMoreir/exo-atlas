@@ -9,7 +9,8 @@ export const apiIsRemote = BASE_URL !== "";
 function normalizeBaseUrl(rawUrl: string | undefined): string {
   const trimmed = (rawUrl ?? "").trim().replace(/\/+$/, "");
   if (!trimmed) return "";
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return trimmed.includes(".") ? `https://${trimmed}` : `https://${trimmed}.onrender.com`;
 }
 
 export class ApiError extends Error {
